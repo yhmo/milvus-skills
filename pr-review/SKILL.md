@@ -148,7 +148,7 @@ For local surrounding-code and history context, prefer the matching checkout whe
 
 - For a standalone review, create one run-specific workspace with `review_run_dir=$(mktemp -d "${TMPDIR:-/tmp}/pr-review.XXXXXX")`. Store the changed-file ledger, review notes, candidate list, fetched metadata/diffs, request payloads, response captures, certificates, and every other non-final artifact inside this directory. Do not create `review*notes*`, `pr*review*`, candidate, ledger, or artifact files in the user's current working directory.
 - When an orchestrator such as `scan-review` supplies explicit ledger, notes, or certificate paths, treat those paths as caller-owned. Write only to those paths and do not delete them; the orchestrator performs cleanup after validation.
-- After a standalone review completes Step 11, verifies every posted comment, records the end time, and passes the completion check, delete the standalone workspace before sending the final response. Guard deletion so only the directory created from the `pr-review.XXXXXX` template can be removed.
+- After a standalone review completes Step 12, verifies every posted comment, records the end time, and passes the completion check, delete the standalone workspace before sending the final response. Guard deletion so only the directory created from the `pr-review.XXXXXX` template can be removed.
 - If the review is interrupted or genuinely incomplete, retain the workspace for resumption and report its absolute path. It is not a successful completed review until the workspace is either cleaned or explicitly handed off for resumption.
 
 Use this guarded cleanup for a successful standalone run:
@@ -183,8 +183,8 @@ concurrency budget for any subagent delegation:
 2. Otherwise use `N = 2`.
 3. Record `N` in the running review notes, then whenever you delegate work to parallel subagents
    (e.g. `@general` task fan-out for large PRs), obey this instruction verbatim: **"At most N
-   concurrent subtasks; start the next only after the previous one completes."**, replacing `N`
-   with the chosen value.
+   concurrent subtasks; start a new subtask only when another one finishes, so the number of
+   active subtasks never exceeds N."**, replacing `N` with the chosen value.
 
 Never send a probe request, never read an API key or credential, and never disclose one. If
 `PR_REVIEW_CONCURRENCY` is unset or invalid, proceed with `N = 2`; do not block the review on a
@@ -195,7 +195,7 @@ probe.
 - Immediately before starting Step 1, record the review start time as Unix epoch seconds with `date +%s` and keep the value in the running review notes.
 - Before starting Step 1, record the concurrency budget `N` (from `PR_REVIEW_CONCURRENCY`, or the
   default of 2) in the running review notes. Do not probe the provider and do not read any API key.
-- Immediately after Step 11 finishes, including inline-comment attachment verification or the explicit zero-comment outcome, record the end time with `date +%s` and calculate `elapsed_seconds = end_time - start_time`.
+- Immediately after Step 12 finishes, including inline-comment attachment verification or the explicit zero-comment outcome, record the end time with `date +%s` and calculate `elapsed_seconds = end_time - start_time`.
 - Record the canonical PR URL from the PR metadata `html_url` field for the final completion summary.
 - Measure the full wall-clock review duration. Do not estimate the time cost from individual tool-call durations or token usage.
 - Format the elapsed time as `Time cost: Xm Ys` in the final review summary. Use `0m Ys` for reviews shorter than one minute. On the immediately following line, print `PR URL: <PR_HTML_URL>` using the canonical URL recorded from PR metadata.
@@ -208,7 +208,7 @@ probe.
 - **Gate C — linked context opened**: directly linked issues, PRs, design documents, specifications, and dependency changes inspected before technical review (see Linked-resource context collection; feeds Step 1).
 - **Gate D — repository routed**: for supported Milvus-family repositories, the mapped repository skill and local checkout are loaded (see Milvus Repository Routing; feeds Steps 1-2).
 - **Gate E — Review Workflow executed**: Steps 1-12 in order, each with evidence.
-- **Gate F — anchors validated**: every `(path, line, side)` confirmed in the current PR diff (part of Step 11 preflight).
+- **Gate F — anchors validated**: every `(path, line, side)` confirmed in the current PR diff before posting (part of Step 12 posting preflight).
 - **Gate G — review posted and verified**: threshold applied, comments posted, attachment fields verified (Step 12).
 
 ### Review Workflow
@@ -253,7 +253,7 @@ Operational requirements for explicit step-by-step execution:
 - Do not conclude that a PR is clean merely because no correctness bug survived. Performance, maintainability, docs/comments, failure modes, test coverage, and redundancy must each receive explicit consideration before Step 9. Before closing Step 9, explicitly list the disposition of each of those non-correctness categories as `survived as finding`, `checked and discarded on evidence`, or `not applicable`.
 - Do not post any GitHub comment until Steps 9-11 are complete.
 - Do not send a user-facing review conclusion, finding summary, or "I found X" result before Steps 11 and 12 are complete. A surviving candidate in Step 9 is not a finished review.
-- Treat Step 11 as the only valid stopping point for a completed `pr-review` run. If the workflow is interrupted after analysis, resume at the next incomplete numbered step rather than reporting partial results as the final outcome.
+- Treat Step 12 as the only valid stopping point for a completed `pr-review` run. If the workflow is interrupted after analysis, resume at the next incomplete numbered step rather than reporting partial results as the final outcome.
 - Use the task list as a hard completion gate: if any Step 11 or Step 12 task is still `pending` or `in_progress`, continue the workflow instead of concluding the review.
 - Before any final user-facing completion message, run an explicit completion check: confirm Steps 1-12 are complete, confirm Step 11 generated the final comment set (or explicitly recorded zero generated comments), and confirm Step 12 posted and verified every surviving comment (or explicitly recorded zero posted comments).
 - For standalone runs, confirm the run-specific temporary workspace was deleted after all evidence was consumed. For orchestrated runs, confirm artifact ownership was handed back to the caller instead of deleting caller-owned paths.
@@ -504,11 +504,7 @@ Do not use this step only to prune correctness bugs. Re-open the full output of 
 - For every surviving or discarded candidate that depended on surrounding-code inspection, record which extra files, headers, declarations, or sibling implementations were checked and what evidence ruled the concern in or out. Record the surrounding-code evidence that materially informed the result, but do not perform extra reads solely to populate this note once the bounded required checks are already complete.
 - Treat personal style or reviewer-preference points as non-blocking by default unless they violate an explicit project rule or materially affect code health. When posting a style-adjacent comment, explicitly state whether it is grounded in an explicit project rule, a concrete code-health concern, or only reviewer preference. Do not post preference-only comments as blocking findings.
 - When a comment rests on judgment rather than objective breakage, confirm that the concern is still strong enough to defend publicly even if another valid implementation choice exists. Record the public-defense rationale in one sentence: what concrete maintenance, readability, performance, testability, or contract risk justifies posting it even though another implementation choice could also be valid.
-- For dedupe against existing review feedback, use thread-aware data from `gh api graphql` on `pullRequest.reviewThreads`, not `gh api repos/:owner/:repo/pulls/<PR_NUMBER>/comments`
-- Treat a materially same finding in an unresolved, non-outdated thread as active feedback and suppress the candidate as a duplicate.
-- Treat a materially same finding in a resolved, non-outdated thread as already reviewed and dispositioned. Suppress the candidate instead of reposting it, even when the reviewer independently disagrees with the resolution.
-- Reopen a resolved, non-outdated finding only when the new candidate contains materially new evidence or identifies a distinct consequence that the resolved thread did not cover. Record the new evidence and explain explicitly why this is a justified reopen rather than a duplicate.
-- Do not automatically suppress against outdated threads because their code anchor changed. Re-read the current diff and only post when the issue applies to the current code; if the same issue was previously resolved, state what current code change or new evidence makes the new comment necessary.
+- For dedupe against existing PR review threads (active/resolved/outdated), do not perform it in this step: it is a separate Step 10 pass. Step 9 consolidates and scores candidates internally; Step 10 then matches the survivors against the PR's existing review threads and records the outcome.
 
 Explicitly note how many candidate findings were kept, merged, downgraded, or discarded.
 - In that summary, be explicit about whether any architecture/design or maintainability concerns survived to the final set, even if no correctness bugs did.
@@ -557,21 +553,21 @@ Classify materially matching threads as follows:
 For every candidate matched to a resolved, non-outdated thread, record `previously dispositioned` in Step 10. If reopening it, record the exact new evidence or distinct consequence and ensure the new comment acknowledges the prior disposition. A reviewer disagreement with the prior resolution is not, by itself, new evidence.
 
 11. **Generate final review comments**
-- Convert the surviving findings into review comments with exact `(path, line, side)` anchors
-- Write every final comment and any reply in English. Before posting, reject or translate a drafted body whose explanatory prose is not English; preserve only technically necessary code, identifiers, paths, and exact error messages in their original form.
-- In every posted comment, explain the reasoning behind the concern, not just the preferred change, so the author can understand the risk, contract, or maintenance issue being pointed out.
+- Convert the surviving findings into review comments with exact `(path, line, side)` anchors. Do not post in this step; posting happens in Step 12.
+- Write every final comment and any reply in English. Before drafting, reject or translate a body whose explanatory prose is not English; preserve only technically necessary code, identifiers, paths, and exact error messages in their original form.
+- In every comment, explain the reasoning behind the concern, not just the preferred change, so the author can understand the risk, contract, or maintenance issue being pointed out.
 - Classify each surviving finding by comment shape before writing it: `bug`, `question`, or `suggestion`
   - `bug` when the reviewer is pointing out a concrete correctness, compatibility, safety, or contract issue
   - `question` when the reviewer needs the author to explain an assumption or intent before deciding whether something is wrong
   - `suggestion` when the point is valid but advisory rather than required for correctness
   - For dynamically typed languages (Python, JavaScript/TypeScript), when a finding depends on cross-file type inference that reading alone cannot confirm, prefer the `question` shape over `bug` unless repository evidence directly proves the incorrect behavior
 - Use this comment-shape classification to refine phrasing, but do not let it override severity or blocking disposition
-- Treat the comment-body format as mandatory, not advisory: do not post or patch any comment until the body has been checked against this exact two-line shape.
-- Format every posted comment body as exactly two logical lines before any optional extra detail:
+- Treat the comment-body format as mandatory, not advisory: no generated comment is final until its body matches this exact two-line shape.
+- Format every generated comment body as exactly two logical lines before any optional extra detail:
   - first line: `path/to/file.ext line:123`
   - second line: severity-prefixed message, for example `High ---- ...`
 - Do not rely on GitHub's inline anchor metadata or UI to supply the file path or line number; the first line must still be written explicitly in the comment body.
-- Prefix every posted comment body with its severity label in plain text on the second line, for example:
+- Prefix every generated comment body with its severity label in plain text on the second line, for example:
   - `test/foo.cpp line:123`
     `High ---- This request now sets the feature flag to true on the happy path, but the surrounding setup still initializes the dependency in disabled mode, so the new branch cannot behave as intended ...`
   - `test/foo.cpp line:123`
@@ -579,26 +575,26 @@ For every candidate matched to a resolved, non-outdated thread, record `previous
   - `test/foo.cpp line:123`
     `Low ---- ... (This comment is non-blocking. If you consider this issue not important, you can close this comment directly.)`
 - Every `Low` comment must end with the non-blocking parenthetical appended to the second line, exactly as shown above; `High` and `Medium` comments do not get it.
+- Record the exact final body text of every intended comment in Step 11 notes so Step 12 can verify each posted comment against the same string rather than a paraphrase.
+
+If a surviving finding cannot be anchored, explicitly handle it with the fallback rule in Step 12 instead of silently dropping it.
+
+12. **Posting threshold and posting**
+- Always post `High` findings
+- Post `Medium` findings
+- Post `Low` findings by default unless the user explicitly asks to ignore them. For example, skip low findings if user explicitly says "ignore minor issues" or "ignore low issues".
+- Every `Low` comment body must carry the non-blocking parenthetical at the end of its second line so the author can decide to close it without action.
 - Before every POST or PATCH request, construct the final comment body as a dedicated string variable and inspect that exact string; never post draft reasoning prose or analysis notes directly.
-- Before every POST or PATCH request, do a literal preflight check on the exact body text:
+- Before every POST or PATCH request, do a literal preflight check on the exact body text generated in Step 11:
   - line 1 must exactly match `path/to/file.ext line:123`
   - line 2 must start with `High ----`, `Medium ----`, or `Low ----`
   - if line 2 starts with `Low ----`, it must also end with the non-blocking parenthetical `(This comment is non-blocking. If you consider this issue not important, you can close this comment directly.)`
   - if the body was copied or adapted from earlier analysis text, rewrite it into the required two-line review format before sending the request
   - if either required line-shape check fails, rewrite the body before sending the request
-- In Step 10 notes, record the exact final body text you intend to post so Step 11 can verify the posted comment against the same string rather than a paraphrase.
-- Then continue with the normal anchor validation and COMMENT-only posting flow below
-
-If a surviving finding cannot be anchored, explicitly handle it with the fallback rule below instead of silently dropping it.
-
-12. **Posting threshold**
-- Always post `High` findings
-- Post `Medium` findings
-- Post `Low` findings by default unless the user explicitly asks to ignore them. For example, skip low findings if user explicitly says "ignore minor issues" or "ignore low issues".
-- Every `Low` comment body must carry the non-blocking parenthetical at the end of its second line so the author can decide to close it without action.
-- Even when zero findings survive to this step, still execute Step 11 explicitly and record that no comments met the posting threshold.
+- Validate each anchor against the current PR diff (fetch PR metadata and files/patches first), then post via the Dedicated Inline Comment endpoint and verify the attachment fields, as described in Posting Technical Approach below.
+- Even when zero findings survive to this step, still execute Step 11 explicitly and record that zero comments were generated, then execute Step 12 and record that no comments met the posting threshold.
 - Step 12 completion is mandatory before any final review response. Never stop after Step 9, Step 10, or Step 11 just because the surviving findings are already clear.
-- If there is at least one surviving finding entering Step 11, the workflow must continue through comment generation, inline posting, and post verification before the review is considered complete.
+- If there is at least one surviving finding entering Step 11, the workflow must continue through Step 11 comment generation and Step 12 inline posting and post verification before the review is considered complete.
 - If a user message arrives mid-review, finish or resume the numbered workflow unless the user explicitly changes the task. Do not convert an in-progress review into a partial-results summary.
 
 At the end, summarize the result in counts: total candidate findings, discarded findings, and posted comments by severity. End the summary with these exact final two-line fields, with no content between or after them:
@@ -609,11 +605,12 @@ PR URL: https://github.com/<OWNER>/<REPO>/pull/<PR_NUMBER>
 ```
 
 Use `Time cost after resume: Xm Ys` for the first line only when the original start time was unavailable. Populate the second line from the PR metadata `html_url` field rather than reconstructing or abbreviating the URL.
-- If the final outcome is `no inline comments to post`, say that only after explicitly recording the Step 9 outcome (zero surviving findings), the Step 10 outcome (zero generated comments), and the Step 11 outcome (zero posted comments).
+- If the final outcome is `no inline comments to post`, say that only after explicitly recording the Step 9 outcome (zero surviving findings), the Step 11 outcome (zero generated comments), and the Step 12 outcome (zero posted comments).
 - Before sending the final review summary, perform this literal pre-response checklist:
   - Step 9 completed
   - Step 10 completed
   - Step 11 completed
+  - Step 12 completed
   - every surviving finding was either posted and attachment-verified, or explicitly discarded with a stated reason
   - no Step 11 or Step 12 task remains `pending` or `in_progress`
   - review end time recorded and elapsed wall-clock seconds calculated from the saved start time
