@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for t in ~/.opencode/skills ~/.claude/skills ~/.codex/skills; do
+# opencode loads user-level skills from ~/.config/opencode/skills.
+# To also register for Claude Code / Codex CLI, add their dirs
+# (e.g. ~/.claude/skills, ~/.agents/skills) to the loop below.
+for t in ~/.config/opencode/skills; do
   mkdir -p "$t"
   for d in "$PWD"/*/; do
     case "$(basename "$d")" in

@@ -70,7 +70,7 @@ Each agent loads skills from its user-level skills directory:
 
 | Agent | Skills directory |
 | --- | --- |
-| opencode | `~/.opencode/skills/` |
+| opencode | `~/.config/opencode/skills/` |
 | Claude Code | `~/.claude/skills/` |
 | Codex CLI | `~/.codex/skills/` |
 
