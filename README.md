@@ -72,7 +72,7 @@ Each agent loads skills from its user-level skills directory:
 | --- | --- |
 | opencode | `~/.config/opencode/skills/` |
 | Claude Code | `~/.claude/skills/` |
-| Codex CLI | `~/.codex/skills/` |
+| Codex CLI | `~/.agents/skills/` |
 
 From the repo root, run the provided installer to create symlinks for all skills into each of these directories (missing directories are created automatically):
 
@@ -80,19 +80,19 @@ From the repo root, run the provided installer to create symlinks for all skills
 ./install.sh
 ```
 
-> Note: the script installs all skills into every listed directory. To target a single agent, edit the `t` loop in `install.sh` to keep only the directories you use (e.g. `~/.opencode/skills`).
+> Note: the script installs all skills into every listed directory. To target a single agent, edit the `t` loop in `install.sh` to keep only the directories you use (e.g. `~/.config/opencode/skills`).
 
 The script skips `.git`, overwrites existing symlinks with `ln -sfn`, and warns instead of overwriting when a target path is an existing real directory — remove it first:
 
 ```bash
 # remove an existing real directory (replaces it with the symlink)
-rm -rf ~/.opencode/skills/<skill-name>
+rm -rf ~/.config/opencode/skills/<skill-name>
 ```
 
 Uninstall by deleting the symlinks:
 
 ```bash
-for t in ~/.opencode/skills ~/.claude/skills ~/.codex/skills; do
+for t in ~/.config/opencode/skills ~/.claude/skills ~/.agents/skills; do
   for d in "$PWD"/*/; do
     rm "$t/$(basename "$d")"
   done

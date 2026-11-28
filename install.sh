@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# opencode loads user-level skills from ~/.config/opencode/skills.
-# To also register for Claude Code / Codex CLI, add their dirs
-# (e.g. ~/.claude/skills, ~/.agents/skills) to the loop below.
-for t in ~/.config/opencode/skills; do
+# Register skills for all three agents. Each entry is the user-level
+# skills directory that the agent actually reads:
+#   opencode    -> ~/.config/opencode/skills
+#   Claude Code -> ~/.claude/skills
+#   Codex CLI   -> ~/.agents/skills  (~/.codex/skills is deprecated)
+for t in ~/.config/opencode/skills ~/.claude/skills ~/.agents/skills; do
   mkdir -p "$t"
   for d in "$PWD"/*/; do
     case "$(basename "$d")" in
