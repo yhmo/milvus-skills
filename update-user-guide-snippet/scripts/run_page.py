@@ -196,6 +196,27 @@ COLLECTION_SPECS = {
         ] + [{"id": i, "vector": [0.1 * (i % 5), 0.2, 0.3, 0.4, 0.5],
                "color": "c%d" % (i % 4), "likes": i * 10, "docId": i} for i in range(0, 10)],
     },
+    # Cost Optimization page: my_collection carries embedding/category/timestamp
+    # (BITMAP-indexed by the doc) plus title/content.
+    "my_collection_cost_optimization": {
+        "fields": [
+            ("id", "INT64", {"is_primary": True}),
+            ("embedding", "FLOAT_VECTOR", {"dim": 5}),
+            ("title", "VARCHAR", {"max_length": 512}),
+            ("category", "VARCHAR", {"max_length": 64}),
+            ("timestamp", "VARCHAR", {"max_length": 64}),
+            ("content", "VARCHAR", {"max_length": 1024}),
+        ],
+        "index": {"field_name": "embedding", "index_type": "AUTOINDEX", "metric_type": "COSINE"},
+        "index_use": "create",
+        "rows": lambda client, DataType, name, dim: [
+            {"id": i, "embedding": [0.1 * (i % 5), 0.2, 0.3, 0.4, 0.5],
+             "title": "title_%d" % i, "category": "cate_%d" % (i % 3),
+             "timestamp": "2024-01-%02d" % ((i % 9) + 1),
+             "content": "This is the full document content for row %d." % i}
+            for i in range(10)
+        ],
+    },
     "product_catalog": {
         "fields": [
             ("id", "INT64", {"is_primary": True}),
@@ -828,6 +849,9 @@ def _seed_for_collection(n, md):
         if n == "users":
             return _seed_users
         if n == "my_collection":
+            # Cost Optimization page: BITMAP indexes on category/timestamp + embedding search.
+            if re.search(r"BITMAP", md) and re.search(r'"embedding"', md):
+                return SEEDS["my_collection_cost_optimization"]
             if re.search(r"partition_names\s*=\s*\[\s*[\"']partitionA[\"']", md):
                 return _seed_my_collection_partitioned
             if re.search(r"alter_collection_field", md) and "max_length" in md:
