@@ -7,6 +7,7 @@ Use this reference for release preparation, changelog summaries, tags, package w
 - `CHANGELOG.md`: user-facing release history.
 - `README.md`: Milvus/SDK compatibility table and current consumption instructions.
 - `src/impl/version.h.in`: template for the SDK version compiled into the library.
+- `tutorial/conan_defaults.py`: single source of the tutorial-pinned SDK version (`MILVUS_SDK_DEFAULT_VERSION`), consumed by every `tutorial/*/conanfile.py`.
 - `MILVUS_SDK_VERSION`: build override passed through `scripts/build.sh`/CMake.
 - Git tags such as `vX.Y.Z`: published version markers.
 
@@ -125,7 +126,7 @@ release, uploading artifacts, or dispatching another repository.
 
 1. Confirm the release branch and cleanly separate unrelated user changes.
 2. Inspect the previous tag/marker and all commits in the release window.
-3. Update `CHANGELOG.md`, compatibility/version metadata, and any release note required by the user.
+3. Update `CHANGELOG.md`, compatibility/version metadata, and any release note required by the user. Bump the tutorial-pinned SDK version in `tutorial/conan_defaults.py` (one file; the `tutorial/*/conanfile.py` recipes resolve it through `conan_defaults.milvus_sdk_requires()`).
 4. Verify README linking instructions still match `milvus_sdk::milvus_sdk`.
 5. Build/test in proportion to the change with at most four jobs.
 6. Verify generated package contents and CMake consumer smoke tests.
