@@ -1,14 +1,14 @@
 ---
 name: scan-runner
-description: Scan active GitHub Actions jobs across repositories in the milvus-io and zilliztech organizations and report jobs whose runner labels match a requested platform or label. Use when the user invokes scan-runner with a label or asks to find queued, requested, in-progress, waiting, or pending macOS, Linux, Windows, ARM, GPU, or other GitHub runners and link them to their pull requests.
+description: Scan active GitHub Actions jobs across repositories in the milvus-io and zilliztech organizations and report queued, requested, in-progress, waiting, or pending jobs, linking them to their pull requests. Archived repositories and blacklisted repositories are skipped. Use when the user invokes scan-runner or asks to find queued, requested, in-progress, waiting, or pending GitHub runners.
 ---
 
 # Scan Runner
 
-Run the bundled scanner with the user's runner label:
+Run the bundled scanner:
 
 ```bash
-bash scripts/scan_milvus_runners.sh <label>
+bash scripts/scan_milvus_runners.sh
 ```
 
 The script intentionally scans repositories one by one and can take several
@@ -18,7 +18,7 @@ until the process exits. An output yield is not scan completion. Do not impose
 a short external timeout, stop after a partial repository list, or parallelize
 repository scans.
 
-Resolve `scripts/` relative to this `SKILL.md`, not the current working directory. Default the label to `macos` only when the user omits it.
+Resolve `scripts/` relative to this `SKILL.md`, not the current working directory. The script reports every active job without filtering by runner label, and skips archived repositories plus the blacklist in `scripts/skip_repos.txt` (one `owner/repo` per line, `#` comments allowed). Additional repos can be excluded via the `SCAN_RUNNER_SKIP_REPOS` env var (space-separated `owner/repo` names).
 
 Return the script's Markdown table without adding or removing columns. The columns are:
 

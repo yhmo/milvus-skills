@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-runner_label="${1:-macos}"
-runner_label_lower="${runner_label,,}"
 orgs_string="${SCAN_RUNNER_ORGS:-milvus-io zilliztech}"
 per_page=100
 
-if [[ "${runner_label}" == "--help" || "${runner_label}" == "-h" ]]; then
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
   cat <<'EOF'
-Usage: scan_milvus_runners.sh [runner-label]
+Usage: scan_milvus_runners.sh
 
 Scan queued and in-progress GitHub Actions jobs in milvus-io and zilliztech.
-The runner label is matched case-insensitively as a substring. It defaults to macos.
+Archived repositories are skipped, as are repositories listed in
+scripts/skip_repos.txt (or the SCAN_RUNNER_SKIP_REPOS env var).
 EOF
   exit 0
 fi
@@ -75,11 +74,39 @@ else
     echo "Scanning repositories in ${org}..." >&2
     mapfile -t org_repositories < <(
       gh api --paginate "/orgs/${org}/repos?per_page=100&type=all" \
-        --jq '.[].full_name' 2>/dev/null || true
+        --jq '.[] | select(.archived != true) | .full_name' 2>/dev/null || true
     )
     repositories+=("${org_repositories[@]}")
   done
 fi
+
+declare -a skip_repos=()
+if [[ -n "${SCAN_RUNNER_SKIP_REPOS:-}" ]]; then
+  read -r -a skip_repos <<< "${SCAN_RUNNER_SKIP_REPOS}"
+fi
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+skip_file="${script_dir}/skip_repos.txt"
+if [[ -f "${skip_file}" ]]; then
+  while IFS= read -r line; do
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    skip_repos+=("${line}")
+  done < "${skip_file}"
+fi
+
+filtered_repositories=()
+for repo in "${repositories[@]}"; do
+  [[ -z "${repo}" ]] && continue
+  skipped=0
+  for skip in "${skip_repos[@]}"; do
+    if [[ "${repo}" == "${skip}" ]]; then
+      skipped=1
+      break
+    fi
+  done
+  [[ ${skipped} -eq 0 ]] && filtered_repositories+=("${repo}")
+done
+repositories=("${filtered_repositories[@]}")
+echo "Skipping ${#skip_repos[@]} blacklisted repos; scanning ${#repositories[@]} repos." >&2
 
 for repo in "${repositories[@]}"; do
     [[ -z "${repo}" ]] && continue
@@ -105,14 +132,12 @@ for repo in "${repositories[@]}"; do
       for job in "${jobs[@]}"; do
         IFS=$'\t' read -r state job_url labels <<< "${job}"
         [[ -z "${job_url:-}" ]] && continue
-        if [[ "${labels,,}" == *"${runner_label_lower}"* ]]; then
-          printf '| %s | %s | %s |\n' "${job_url}" "${state}" "${pr_url}"
-          found=1
-        fi
+        printf '| %s | %s | %s |\n' "${job_url}" "${state}" "${pr_url}"
+        found=1
       done
     done
 done
 
 if [[ ${found} -eq 0 ]]; then
-  echo "No visible active jobs matched runner label '${runner_label}'." >&2
+  echo "No visible active jobs found." >&2
 fi
