@@ -127,6 +127,16 @@ Pitfalls observed in practice:
   serve a different build — stop it first
   (`docker stop milvus-standalone milvus-etcd milvus-minio`) so the local build
   owns the ports.
+- With `COMMON_STORAGETYPE=local`, the data dirs come from
+  `configs/milvus.yaml` — `localStorage.path` (default
+  `/var/lib/milvus/data`) and `rocksmq.path` (default `/var/lib/milvus/rdb_data`).
+  Both default to root-owned `/var/lib/milvus`, so a non-root `make milvus`
+  binary fails at startup with
+  `local storage layout migration failed, refusing to start` /
+  `open /var/lib/milvus/data/.milvus-local-layout.lock: permission denied`.
+  Point both at a user-writable path (e.g. replace every `/var/lib/milvus`
+  with `/tmp/milvus` in `configs/milvus.yaml`) before launching as a normal
+  user; `LD_LIBRARY_PATH` does not affect this.
 
 Integration tests and local deployments can start containers, consume significant resources, or mutate local data. Run them only when authorized and relevant. Prefer bounded, targeted suites or fault injection for behavioral verification.
 
