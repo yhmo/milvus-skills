@@ -16,6 +16,11 @@ touching auth, credentials, networking, file paths, or external input.
 - Path traversal in file, object-storage, or archive-handling code built from
   request-controlled names.
 - Format-string or template injection where user input becomes the template.
+- Malicious script injection: deliberately planted code that runs
+  attacker-controlled commands or scripts (shell, `eval`, `exec`, download-and-run,
+  obfuscated CI steps), exfiltrates credentials or repository data, or ships a
+  backdoor. When a finding is classified this way, use the `Malicious` severity
+  label instead of `High`/`Medium`/`Low` in the posted inline comment.
 
 ## Authorization
 

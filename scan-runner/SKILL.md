@@ -18,7 +18,7 @@ until the process exits. An output yield is not scan completion. Do not impose
 a short external timeout, stop after a partial repository list, or parallelize
 repository scans.
 
-Resolve `scripts/` relative to this `SKILL.md`, not the current working directory. The script reports every active job without filtering by runner label, and skips archived repositories plus the blacklist in `scripts/skip_repos.txt` (one `owner/repo` per line, `#` comments allowed). Additional repos can be excluded via the `SCAN_RUNNER_SKIP_REPOS` env var (space-separated `owner/repo` names).
+Resolve `scripts/` relative to this `SKILL.md`, not the current working directory. The script reports every active job without filtering by runner label, and skips archived repositories plus the blacklist in `scripts/skip_repos.txt` (one `owner/repo` per line, `#` comments allowed). Additional repos can be excluded via the `SCAN_RUNNER_SKIP_REPOS` env var (space-separated `owner/repo` names). When `SCAN_RUNNER_REPOS` is set to an explicit allowlist, the blacklist is not applied: exactly the listed repos are scanned.
 
 Return the script's Markdown table without adding or removing columns. The columns are:
 

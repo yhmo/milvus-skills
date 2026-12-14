@@ -10,7 +10,8 @@ Usage: scan_milvus_runners.sh
 
 Scan queued and in-progress GitHub Actions jobs in milvus-io and zilliztech.
 Archived repositories are skipped, as are repositories listed in
-scripts/skip_repos.txt (or the SCAN_RUNNER_SKIP_REPOS env var).
+scripts/skip_repos.txt (or the SCAN_RUNNER_SKIP_REPOS env var). When
+SCAN_RUNNER_REPOS is set explicitly, the blacklist is not applied.
 EOF
   exit 0
 fi
@@ -66,9 +67,27 @@ resolve_pr_url() {
   printf '%s\n' "${pr_url:--}"
 }
 
+declare -a skip_repos=()
+if [[ -n "${SCAN_RUNNER_SKIP_REPOS:-}" ]]; then
+  read -r -a skip_repos <<< "${SCAN_RUNNER_SKIP_REPOS}"
+fi
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+skip_file="${script_dir}/skip_repos.txt"
+if [[ -f "${skip_file}" ]]; then
+  while IFS= read -r line; do
+    line="${line%$'\r'}"
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    skip_repos+=("${line}")
+  done < "${skip_file}"
+fi
+skip_repos=($(printf '%s\n' "${skip_repos[@]}" | awk '!seen[$0]++' 2>/dev/null || true))
+
 declare -a repositories=()
 if [[ -n "${SCAN_RUNNER_REPOS:-}" ]]; then
   read -r -a repositories <<< "${SCAN_RUNNER_REPOS}"
+  echo "Using explicit SCAN_RUNNER_REPOS; blacklist not applied; scanning ${#repositories[@]} repos." >&2
 else
   for org in ${orgs_string}; do
     echo "Scanning repositories in ${org}..." >&2
@@ -78,35 +97,22 @@ else
     )
     repositories+=("${org_repositories[@]}")
   done
-fi
 
-declare -a skip_repos=()
-if [[ -n "${SCAN_RUNNER_SKIP_REPOS:-}" ]]; then
-  read -r -a skip_repos <<< "${SCAN_RUNNER_SKIP_REPOS}"
-fi
-script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-skip_file="${script_dir}/skip_repos.txt"
-if [[ -f "${skip_file}" ]]; then
-  while IFS= read -r line; do
-    [[ -z "${line}" || "${line}" == \#* ]] && continue
-    skip_repos+=("${line}")
-  done < "${skip_file}"
-fi
-
-filtered_repositories=()
-for repo in "${repositories[@]}"; do
-  [[ -z "${repo}" ]] && continue
-  skipped=0
-  for skip in "${skip_repos[@]}"; do
-    if [[ "${repo}" == "${skip}" ]]; then
-      skipped=1
-      break
-    fi
+  filtered_repositories=()
+  for repo in "${repositories[@]}"; do
+    [[ -z "${repo}" ]] && continue
+    skipped=0
+    for skip in "${skip_repos[@]}"; do
+      if [[ "${repo}" == "${skip}" ]]; then
+        skipped=1
+        break
+      fi
+    done
+    [[ ${skipped} -eq 0 ]] && filtered_repositories+=("${repo}")
   done
-  [[ ${skipped} -eq 0 ]] && filtered_repositories+=("${repo}")
-done
-repositories=("${filtered_repositories[@]}")
-echo "Skipping ${#skip_repos[@]} blacklisted repos; scanning ${#repositories[@]} repos." >&2
+  repositories=("${filtered_repositories[@]}")
+  echo "Skipping ${#skip_repos[@]} blacklisted repos; scanning ${#repositories[@]} repos." >&2
+fi
 
 for repo in "${repositories[@]}"; do
     [[ -z "${repo}" ]] && continue
@@ -126,11 +132,11 @@ for repo in "${repositories[@]}"; do
 
       mapfile -t jobs < <(
         gh api --paginate "/repos/${repo}/actions/runs/${run_id}/jobs?per_page=${per_page}" \
-          --jq '.jobs[]? | [.status, .html_url, ((.labels // []) | join(","))] | @tsv' \
+          --jq '.jobs[]? | [.status, .html_url] | @tsv' \
           </dev/null 2>/dev/null || true
       )
       for job in "${jobs[@]}"; do
-        IFS=$'\t' read -r state job_url labels <<< "${job}"
+        IFS=$'\t' read -r state job_url <<< "${job}"
         [[ -z "${job_url:-}" ]] && continue
         printf '| %s | %s | %s |\n' "${job_url}" "${state}" "${pr_url}"
         found=1

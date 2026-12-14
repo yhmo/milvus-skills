@@ -1,3 +1,10 @@
+# Blacklist for scan_milvus_runners.sh: one owner/repo per line, # comments ignored.
+# Static snapshot generated 2026-12-14 for milvus-io and zilliztech from:
+#   1. manually excluded repos (knowhere-test, milvus-sdk-go-1, milvus-sdk-cpp-example,
+#      milvus-java-sdk-tools, zdb-storage),
+#   2. repos with no pull requests created since 2024-12-04,
+#   3. archived repos (also excluded dynamically by the scanner).
+# Refresh this file periodically; repos blacklisted here are silently skipped while scanning.
 milvus-io/ann-benchmarks
 milvus-io/benchmarks
 milvus-io/blobloom
