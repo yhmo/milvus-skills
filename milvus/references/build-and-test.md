@@ -75,7 +75,36 @@ etcd/MinIO/message-queue are up) or Docker (`standalone_embed.sh`). To run the
 
 1. Build: `make milvus` (build-cpp + build-go). The C++ core `.so` libraries
    land in `internal/core/output/lib/`.
-2. Create the embedded-etcd config, e.g. `embedEtcd.yaml`:
+2. Prepare a **complete config directory** and point the server at it. Milvus
+   reads its configs from the directory named by `MILVUSCONF`, defaulting to
+   `<cwd>/configs/` (`pkg/util/paramtable/base_table.go`, `initConfPath`). It
+   does **not** read only `milvus.yaml`: the QueryNode/DataNode segcore init
+   also opens `glog.conf` from that dir (`internal/util/initcore/query_node.go`,
+   `internal/datanode/index/init_segcore.go`), and the paramtable loads
+   `hook.yaml` too. **A partial config dir (e.g. only `milvus.yaml`) makes the
+   server exit ~5s after start with `exit status 1`** — the log ends with an
+   etcd "connection refused" + "clean session failed" and a raw
+   `<configDir>/glog.conf: No such file or directory` line. The reliable recipe
+   is a full copy of `configs/` with storage paths overridden in the copy:
+
+   ```bash
+   mkdir -p /tmp/milvus-configs
+   cp -r configs/ /tmp/milvus-configs/
+   # in /tmp/milvus-configs/milvus.yaml change:
+   #   localStorage.path: /var/lib/milvus/data/   -> /tmp/milvus/data/
+   #   rocksmq.path:      /var/lib/milvus/rdb_data -> /tmp/milvus/rdb_data
+   ```
+
+   (The `/var/lib/milvus` defaults are root-owned; a non-root binary dies at
+   startup with "local storage layout migration failed, refusing to start" /
+   "open /var/lib/milvus/data/.milvus-local-layout.lock: permission denied".)
+
+   Alternative that leaves the checkout clean: keep `MILVUSCONF` unset (the
+   repo `configs/` has the full file set) and add a `configs/user.yaml`
+   containing only the two path overrides above — `user.yaml` is the last
+   (highest-precedence) config file the paramtable reads (`defaultYaml` in
+   `base_table.go`) and must stay untracked.
+3. Create the embedded-etcd config, e.g. `embedEtcd.yaml`:
 
    ```yaml
    listen-client-urls: http://0.0.0.0:2379
@@ -85,9 +114,10 @@ etcd/MinIO/message-queue are up) or Docker (`standalone_embed.sh`). To run the
    auto-compaction-retention: '1000'
    ```
 
-3. Start with these env vars and flags:
+4. Start with these env vars and flags:
 
    ```bash
+   MILVUSCONF=/tmp/milvus-configs \
    DEPLOY_MODE=STANDALONE \
    ETCD_USE_EMBED=true \
    ETCD_CONFIG_PATH=/tmp/milvus/embedEtcd.yaml \
@@ -99,24 +129,35 @@ etcd/MinIO/message-queue are up) or Docker (`standalone_embed.sh`). To run the
 
    (nohup + `> /tmp/milvus-standalone.log 2>&1 &` to run in the background.)
 
-4. Verify: `curl http://localhost:9091/healthz` returns `OK`; gRPC is on
+5. Verify: `curl http://localhost:9091/healthz` returns `OK`; gRPC is on
    `:19530`.
-5. Stop: kill the `milvus run standalone` processes, or `scripts/stop_graceful.sh`.
+6. Stop: kill the `milvus run standalone` processes, or `scripts/stop_graceful.sh`.
 
 Key env/flag rationale:
 
+- `MILVUSCONF` — the config directory the server reads; defaults to `<cwd>/configs/`.
+  Must contain the full config set (step 2); a partial dir fails at startup.
 - `DEPLOY_MODE=STANDALONE` — **required**: embedded etcd panics under any other
   deploy mode (`pkg/util/paramtable/service_param.go`).
 - `ETCD_USE_EMBED=true` + `ETCD_CONFIG_PATH` + `ETCD_DATA_DIR` — in-process etcd
   on `:2379` instead of an external etcd.
 - `COMMON_STORAGETYPE=local` — local disk instead of MinIO/S3; data lives under
-  `configs/milvus.yaml` → `common.storageType: local` → `localStorage.path`.
+  the config dir's `milvus.yaml` → `common.storageType: local` →
+  `localStorage.path`.
 - `LD_LIBRARY_PATH=$PWD/internal/core/output/lib/` — the C++ core libraries the
   binary needs.
 - `--run-with-subprocess` — same as `scripts/start_standalone.sh`.
 
 Pitfalls observed in practice:
 
+- The `MILVUSCONF` dir must be a **complete** config dir. A partial dir that
+  lacks `glog.conf` (e.g. one containing only `milvus.yaml`) makes the server
+  exit ~5s after start with `exit status 1`: the segcore init in the
+  QueryNode/DataNode opens `<configDir>/glog.conf` and aborts when it is
+  missing. Copy the whole `configs/` (step 2) so `glog.conf`, `hook.yaml`,
+  `advanced/`, `cert/`, `pgo/`, `ssl/` are all present; a missing `hook.yaml`
+  alone is only a startup warning, not fatal. Verify startup with
+  `curl http://localhost:9091/healthz`.
 - The `ETCD_CONFIG_PATH` file must exist; the server panics at startup if it is
   missing.
 - Clean stale state before (re)starting: remove the etcd data dir, the local
@@ -127,16 +168,16 @@ Pitfalls observed in practice:
   serve a different build — stop it first
   (`docker stop milvus-standalone milvus-etcd milvus-minio`) so the local build
   owns the ports.
-- With `COMMON_STORAGETYPE=local`, the data dirs come from
-  `configs/milvus.yaml` — `localStorage.path` (default
+- With `COMMON_STORAGETYPE=local`, the data dirs come from the `milvus.yaml`
+  of the config dir in use — `localStorage.path` (default
   `/var/lib/milvus/data`) and `rocksmq.path` (default `/var/lib/milvus/rdb_data`).
   Both default to root-owned `/var/lib/milvus`, so a non-root `make milvus`
   binary fails at startup with
   `local storage layout migration failed, refusing to start` /
   `open /var/lib/milvus/data/.milvus-local-layout.lock: permission denied`.
   Point both at a user-writable path (e.g. replace every `/var/lib/milvus`
-  with `/tmp/milvus` in `configs/milvus.yaml`) before launching as a normal
-  user; `LD_LIBRARY_PATH` does not affect this.
+  with `/tmp/milvus` in the config dir's `milvus.yaml`) before launching as a
+  normal user; `LD_LIBRARY_PATH` does not affect this.
 
 Integration tests and local deployments can start containers, consume significant resources, or mutate local data. Run them only when authorized and relevant. Prefer bounded, targeted suites or fault injection for behavioral verification.
 
