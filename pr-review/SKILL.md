@@ -190,52 +190,6 @@ Never send a probe request, never read an API key or credential, and never discl
 `PR_REVIEW_CONCURRENCY` is unset or invalid, proceed with `N = 2`; do not block the review on a
 probe.
 
-### Work-efficiency rules: fetch caching and verification bounds
-
-These rules remove repeated, redundant work without reducing changed-file/hunk coverage, weakening
-any review lens, or changing the final posting decision. They only eliminate duplicate fetches and
-cap open-ended external verification. If applying a bound would leave a material claim unverifiable,
-record the uncertainty as evidence and continue (the existing "record uncertainty" rule), never
-stall or skip a required check.
-
-- **Fetch-once within a run.** Fetch each of the following at most once into the review workspace
-  and reuse the saved artifact for all later projections instead of re-fetching the endpoint:
-  `pulls/<PR_NUMBER>` metadata, `pulls/<PR_NUMBER>/files` (save the raw JSON and project different
-  views with `jq` locally), `pulls/<PR_NUMBER>/commits`, `commits/<HEAD_SHA>/check-runs`,
-  `commits/<HEAD_SHA>/status`, and issue comments. Do not re-fetch the same endpoint several times
-  within a run just to apply a different `--jq` filter. If the PR head may have moved, refresh once
-  from the canonical `pulls/<PR_NUMBER>` response and note the new `head.sha`; do not interleave
-  half-stale projections from repeated fetches.
-- **Fetch review threads early as context, dedupe late.** Fetch the PR review threads once during
-  Step 1 (GraphQL `reviewThreads`, shaped as in Step 10) and record each thread's
-  `(path, line, topic, resolved, outdated)` in the ledger as already-covered topics. This is context
-  only: later steps use it to avoid re-deriving what was already raised. It discards nothing. Final
-  dedup of fully-developed candidates against these threads still happens in Step 10.
-- **Bound CI verification.** Fetch `check-runs` plus `status` once in Step 1 as review context and
-  risk-triage input; never treat green CI as proof of correctness or red CI alone as proof of a
-  finding. Do not download full CI job logs, check-run annotations, job artifacts, or unrelated
-  workflow YAML files to "confirm" a finding, unless (a) the finding is `High` or `Medium`, (b) the
-  CI evidence is the load-bearing proof for it, and (c) the download is limited to the single
-  relevant job. Cap such downloads at two per run. Prefer deriving the conclusion from the code and
-  build configuration instead of CI logs; if code-derived evidence is insufficient, record the
-  uncertainty and phrase the finding as a `question` rather than stalling on log-diving.
-- **Bound cross-repository / server-source digging.** Keep surrounding-code lookups outside the
-  reviewed repository to the nearest provider/sibling/declaration needed to confirm a changed
-  symbol — by default no more than 2-3 `gh api` reads per candidate, one dependency layer deep (this
-  matches the existing bounded surrounding-code reads rule). Do not use recursive
-  `git/trees?recursive=1` dumps as a discovery technique; fetch files by direct known path. If a
-  provider cannot be confirmed within the cap, record the uncertainty as evidence and continue.
-  Deeper digging is allowed only for `High`/`Medium` candidates whose correctness materially depends
-  on it, and still one layer at a time.
-- **No full-filesystem scans.** Never run `find / ...` or any equivalent whole-machine search.
-  Skills, checkouts, and workspaces live at known paths (`$SKILL_DIR`, the repository checkout,
-  `$review_run_dir`); locate files there. If a search tool such as `rg` is unavailable, fall back to
-  `grep` immediately instead of first failing and retrying.
-- **Memoize verification.** Verify an anchor, symbol, or claim once and record the evidence in the
-  ledger; later steps reuse the recorded evidence instead of re-running the same grep/sed/read on
-  the same lines. The Step 12 posting preflight still re-validates every anchor against the current
-  PR diff, so memoization never weakens final validation.
-
 ### Review timing
 
 - Immediately before starting Step 1, record the review start time as Unix epoch seconds with `date +%s` and keep the value in the running review notes.
@@ -331,8 +285,6 @@ Perform this during Step 1, after fetching PR metadata and before summarizing in
 Fetch PR metadata with `gh api repos/:owner/:repo/pulls/<PR_NUMBER>` and summarize the changed files, overall intent, intended user/business flow, and risk areas before deeper review.
 - Fetch the commit list with `gh api repos/:owner/:repo/pulls/<PR_NUMBER>/commits`. For Milvus-family repositories, apply the commit-hygiene rule: each PR must contain exactly one commit, and every commit must carry a `Signed-off-by:` trailer. For other repositories, check the repository's own `CONTRIBUTING.md`, DCO configuration, or commit-convention docs, and apply its stated commit conventions when they exist. Add a `Low` candidate when a stated convention is violated, unless the user explicitly scoped the review away from commit hygiene.
 - Fetch CI context with `gh api repos/:owner/:repo/commits/<HEAD_SHA>/check-runs` plus `.../status`. Record failing or pending checks as review context; when a red check maps to changed files, name it in the risk-priority triage. Do not treat green CI as evidence of correctness.
-- Fetch PR metadata, the changed-file list, the commit list, CI check-runs/status, and the review threads exactly once into the review workspace and reuse the saved artifacts across steps per the work-efficiency rules above. Do not re-fetch the same endpoint for a different `--jq` projection.
-- Fetch the existing review threads once via GraphQL (use the query shape documented in Step 10) and record each thread's `(path, line, topic, resolved, outdated)` in the ledger as already-covered topics. This is context so later steps are not spent re-deriving concerns already raised and dispositioned on the PR; it discards nothing and does not replace the final Step 10 dedup of fully-developed candidates.
 - For draft PRs, proceed with the review normally: record the draft status in the Step 1 summary and in the final review message, and phrase findings as early feedback rather than merge-blocking when the draft clearly indicates ongoing work.
 - Run the generated-file heuristic on the changed-file list before deep review: intersect it with the repository's committed generated-output locations — pymilvus `pymilvus/grpc_gen/*_pb2*.py` and `*.pyi`; milvus `internal/mocks/` and `mock_*.go`; milvus `client/milvusclient/mock_milvus_server_test.go`; milvus-sdk-node `milvus/proto-json/*.ts`; generic patterns such as `*_pb2.py`, `*.pb.go`, `mock_*.go`, and `gen*/` or `generated*/` directories; plus any path the loaded repository skill, `AGENTS.md`, or `CLAUDE.md` marks as generated. Add a candidate finding for hand-edits to generated files unless the PR also changes the generator inputs or explicitly regenerates output; when a generic-pattern match is uncertain for the repository, phrase the candidate as a question rather than a bug. Verify through the repository's regeneration workflow instead.
 - Before writing the summary, complete the linked-resource context collection above and list the resources inspected. If the PR has no directly relevant linked resources, state that explicitly.
@@ -560,7 +512,7 @@ Explicitly note how many candidate findings were kept, merged, downgraded, or di
 - In that summary, be explicit about whether any architecture/design or maintainability concerns survived to the final set, even if no correctness bugs did.
 
 10. **Dedupe Against Existing Review Threads**
-When checking whether a finding is already covered on the PR, use the review-thread snapshot fetched in Step 1 and recorded in the ledger. If that snapshot is missing, stale relative to the current head, or incomplete, fetch review threads with GraphQL so you can see thread state. Do not re-fetch a fresh, complete, current-head snapshot fetched in Step 1.
+When checking whether a finding is already covered on the PR, fetch review threads with GraphQL so you can see thread state.
 Use a command shaped like this:
 
 ```bash
@@ -646,7 +598,7 @@ If a surviving finding cannot be anchored, explicitly handle it with the fallbac
   - if line 2 starts with `Malicious ----`, it must also end with `@yhmo` (or the `PR_REVIEW_MENTION_LOGIN` override), as required by the Malicious halt protocol
   - if the body was copied or adapted from earlier analysis text, rewrite it into the required two-line review format before sending the request
   - if either required line-shape check fails, rewrite the body before sending the request
-- Validate each anchor against the current PR diff, reusing the workspace-saved PR metadata and files/patches artifacts from Step 1 per the fetch-once rule (re-fetch only if they are missing or the PR head moved), then post via the Dedicated Inline Comment endpoint and verify the attachment fields, as described in Posting Technical Approach below.
+- Validate each anchor against the current PR diff (fetch PR metadata and files/patches first), then post via the Dedicated Inline Comment endpoint and verify the attachment fields, as described in Posting Technical Approach below.
 - Even when zero findings survive to this step, still execute Step 11 explicitly and record that zero comments were generated, then execute Step 12 and record that no comments met the posting threshold.
 - Step 12 completion is mandatory before any final review response. Never stop after Step 9, Step 10, or Step 11 just because the surviving findings are already clear. The sole exception is a confirmed `Malicious` finding, which halts the review per the Malicious halt protocol.
 - If there is at least one surviving finding entering Step 11, the workflow must continue through Step 11 comment generation and Step 12 inline posting and post verification before the review is considered complete.
@@ -721,12 +673,10 @@ Use the **Dedicated Inline Comment** endpoint for every review comment you post.
 This is the GitHub API equivalent of clicking **"Add a single comment"** on a changed line in the PR diff.
 
 #### 1. Fetch metadata and validate the anchor first
-Before posting any comment, validate the anchor against the current PR diff. Reuse the
-workspace-saved PR metadata and files/patches artifacts from Step 1 per the fetch-once rule; only
-re-fetch them here if they are missing or the PR head moved since they were saved:
-- PR metadata (saved in Step 1):
+Before posting any comment:
+- Fetch PR metadata:
   - `gh api repos/:owner/:repo/pulls/<PR_NUMBER>`
-- PR files/patches (saved in Step 1):
+- Fetch the PR files/patches:
   - `gh api repos/:owner/:repo/pulls/<PR_NUMBER>/files --paginate`
 - Confirm the exact `(path, line, side)` exists in the current diff hunk
 - Do not assume a local checkout line number is attachable in the PR review API
