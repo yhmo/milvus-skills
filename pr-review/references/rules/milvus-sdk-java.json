@@ -1,0 +1,20 @@
+{
+  "repository": "milvus-io/milvus-sdk-java",
+  "rules": [
+    {
+      "path": "**/v2/**/*.java",
+      "rule": "V2 is the active API: preserve public builder/option backward compatibility; keep endpoint/database/collection cache scope per client/session/collection.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/io/milvus/**/request/*.java",
+      "rule": "Request conversion must preserve wire-format parity with pymilvus; validate hostile-but-type-valid inputs rather than silently defaulting.",
+      "merge_system_rule": true
+    },
+    {
+      "path": "**/*Test.java",
+      "rule": "SDK unit tests must exercise failure paths, edge cases, and malformed-but-type-valid inputs, not only happy paths.",
+      "merge_system_rule": true
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "rules": [
+    {
+      "path": "**/*.java",
+      "rule": "Validate required parameters for null on new public methods; check shared-state thread safety, resource close on error paths, and that new imports are used.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.go",
+      "rule": "Check that every error return is handled or deliberately propagated; verify no goroutine leak on error paths and recover() is used only where intended.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.{py,pyw}",
+      "rule": "Check None handling on optional inputs, exception propagation on failure paths, and that credentials/secrets are never logged or placed on the wire.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.{c,cc,cpp,h,hpp,cxx,hxx}",
+      "rule": "Check null deref, ownership/RAII and resource release on error paths, and that new includes are actually needed by the translation unit.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.{ts,tsx,js,jsx}",
+      "rule": "Check unhandled promise rejections, null callbacks and optional fields, and async error paths.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.cs",
+      "rule": "Check async/await error handling, null/optional handling, and IDisposable release on error paths.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.rs",
+      "rule": "Check unwrap/expect on Option/Result, error propagation, and Send/Sync safety of shared state.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.sql",
+      "rule": "Check for SQL injection risk and unbound/improperly bound parameters.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*mapper*.xml",
+      "rule": "Check SQL for injection risks and missing closing tags.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.proto",
+      "rule": "Treat as a wire contract: name the consumers, check backward compatibility, and require synchronized sibling changes.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/{examples,example,tutorial,docs}/**",
+      "rule": "Example/doc code must use non-deprecated public APIs and demonstrate values and flows the real server accepts.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/{**/*Test*,**/*test*,**/spec/**,**/unit/**,**/integration/**,**/system/**}",
+      "rule": "Tests must exercise failure paths and malformed-but-type-valid inputs, and reference only symbols present on the target branch.",
+      "merge_system_rule": false
+    },
+    {
+      "path": "**/*.{properties,yml,yaml}",
+      "rule": "Check cross-file key consistency (for example locale bundles) and that values are not silently duplicated or missing.",
+      "merge_system_rule": false
+    }
+  ]
+}

@@ -6,6 +6,12 @@ skill_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 required=(
   "SKILL.md"
   "scripts/cleanup_workspace.py"
+  "scripts/coverage_gate.py"
+  "scripts/group_files.py"
+  "scripts/anchor_check.py"
+  "scripts/select_files.py"
+  "scripts/findings.py"
+  "scripts/rules_check.py"
   "scripts/validate-skill.sh"
   "references/checklists/sdk-public-api.md"
   "references/checklists/parsing.md"
@@ -13,6 +19,7 @@ required=(
   "references/checklists/concurrency.md"
   "references/checklists/cross-repo.md"
   "references/checklists/examples.md"
+  "references/rules/default.json"
 )
 
 for path in "${required[@]}"; do
@@ -113,5 +120,61 @@ if ! grep -q 'For any other repository, identify its consumers' "$skill_dir/refe
   echo "cross-repo checklist consumer map must have a non-Milvus fallback" >&2
   exit 1
 fi
+
+for script in coverage_gate group_files anchor_check; do
+  if ! grep -F "scripts/$script.py" "$skill_dir/SKILL.md" >/dev/null; then
+    echo "SKILL.md does not reference scripts/$script.py" >&2
+    exit 1
+  fi
+done
+
+for script in select_files findings rules_check; do
+  if ! grep -F "scripts/$script.py" "$skill_dir/SKILL.md" >/dev/null; then
+    echo "SKILL.md does not reference scripts/$script.py" >&2
+    exit 1
+  fi
+done
+
+if ! grep -q 'coverage_gate.py" --owner' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the coverage gate invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'group_files.py" --owner' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the group_files.py fan-out partition invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'anchor_check.py" --file' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the anchor_check.py positioning invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'select_files.py" --owner' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the select_files.py classification invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'findings.py" validate --run-dir' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the findings.py validation invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'rules_check.py" --repo' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md is missing the rules_check.py rule-resolution invocation" >&2
+  exit 1
+fi
+
+if ! grep -q 'disposition' "$skill_dir/SKILL.md"; then
+  echo "SKILL.md ledger schema is missing the disposition field" >&2
+  exit 1
+fi
+
+for script in "$skill_dir"/scripts/coverage_gate.py "$skill_dir"/scripts/group_files.py "$skill_dir"/scripts/anchor_check.py "$skill_dir"/scripts/select_files.py "$skill_dir"/scripts/findings.py "$skill_dir"/scripts/rules_check.py; do
+  if ! python3 -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' "$script" 2>/dev/null; then
+    echo "syntax error: $script" >&2
+    exit 1
+  fi
+done
 
 echo "skill structure ok: $skill_dir"

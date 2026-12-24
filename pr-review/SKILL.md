@@ -168,8 +168,11 @@ Treat every review as exhaustive unless the user explicitly limits the scope. Re
 - When GitHub omits or truncates a patch, recover the exact content from a checkout whose base/head commits are verified, or fetch base/head file contents with `gh api` and compute/inspect the diff locally. Do not treat a missing API patch as reviewed.
 - Generated, vendored, binary, lock, or machine-produced files still require a ledger entry. Inspect the generator/input/provenance and run deterministic structural or integrity checks appropriate to the artifact; record why line-by-line semantic review is not meaningful when applicable.
 - Persist the ledger and candidate/open-question lists outside transient model context so a long review can resume without losing coverage state.
+- Maintain the changed-file ledger as structured JSON at `$review_run_dir/ledger.json` so the coverage gate can verify it mechanically. Each entry records `path` (the new path after any rename), `status`, `previous_path` for renamed files, `additions`, `deletions`, and a machine-checkable `disposition` chosen from `finding_added`, `checked_clean`, `structural`, `skipped`, or `failed`. `finding_added`/`checked_clean`/`structural` count as covered; `skipped` requires a `reason` and `failed` requires a `failure` of `budget`, `error`, or `context`, and both count as not covered. Update the disposition as each file is inspected; do not treat a file as covered until it has a recorded disposition. JSON ledgers must carry a disposition on every entry; plain-path and Markdown-table ledgers (e.g. a scan-review `| path | state |` ledger) are treated as legacy and checked for path presence only. When an orchestrator such as `scan-review` supplies a caller-owned ledger path, write the ledger there in the orchestrator's required format and pass that path to the gate.
 - Report progress as `reviewed/total changed files` at module boundaries. Do not claim completion while any path or hunk remains unaccounted for.
-- Before Step 9, verify that the reviewed path set exactly equals the current PR changed-file set and that aggregate additions/deletions match the authoritative diff. Resolve renames and refresh the PR head before closing the gate.
+- Before Step 9, close the coverage gate by comparing the ledger against the authoritative PR changed-file set:
+  `python3 "$SKILL_DIR/scripts/coverage_gate.py" --owner "$OWNER" --repo "$REPO" --pr "$PR_NUMBER" --ledger "$review_run_dir/ledger.json" --check-totals`
+  (or `--files <saved-files.json>` when the gh response is already in the workspace). The gate re-fetches the changed files via `gh api` (rename-aware: a renamed file is covered by a ledger entry for its new path), reports every `MISSING` changed path without a ledger entry, every `EXTRA` ledger entry not in the changed set, every missing/invalid `disposition`, every `NOT COVERED` file (`skipped`/`failed`), and verifies aggregate additions/deletions when the ledger carries them. When the ledger records a `head_sha` and the owner/repo/PR triple is available, the gate also verifies the ledger head against the current PR head and fails on a stale ledger (an out-of-date ledger otherwise surfaces only as confusing `EXTRA`/`MISSING`). A non-zero exit means the gate is not closed: resolve renames, refresh the PR head, assign dispositions to every file, and reconcile the ledger before proceeding to Step 9. A file with a `skipped`/`failed` disposition fails the gate unless the user explicitly limited scope, in which case rerun with `--allow-not-covered` and say so in the final summary. Do not claim coverage on the strength of a summary, outline, or search result; the gate is the only acceptable evidence.
 - Time is not a stopping condition. Continue across long runs or context compaction until Steps 1-12 and the 100% coverage gate are complete.
 
 ### Concurrency budget for subagent delegation
@@ -189,6 +192,26 @@ concurrency budget for any subagent delegation:
 Never send a probe request, never read an API key or credential, and never disclose one. If
 `PR_REVIEW_CONCURRENCY` is unset or invalid, proceed with `N = 2`; do not block the review on a
 probe.
+
+**Deterministic grouping for fan-out.** When delegating parallel subagents (e.g. `@general`
+fan-out for large PRs), do not let each subagent choose its own file set. Generate a partition of
+the changed files first:
+
+```bash
+python3 "$SKILL_DIR/scripts/group_files.py" --owner "$OWNER" --repo "$REPO" --pr "$PR_NUMBER" --out "$review_run_dir/groups.json"
+```
+
+(use `--files <saved-files.json>` when the gh response is already in the workspace). The script
+groups files by affinity — shared directory, locale-bundle basenames (e.g. `message_en.properties`
+with `message_zh.properties`), same-extension clusters, rename pairs, and identifiers shared across
+diffs — while keeping every group within `--max-tokens` (default `80000`) and `--max-files`
+(default `12`). Oversized single files stay as their own group flagged `oversize`. Assign exactly
+one group per subagent, pass the group's file list and the per-file rules/context in the subagent
+prompt, and require each subagent to return a disposition for every file in its group. The output
+is a partition of the full changed-file set by construction, so no file is missed and no file is
+reviewed twice. Record the group count, group boundaries, and total tokens in the running review
+notes, and keep group context isolated; do not merge groups into a single subagent once the
+partition is generated.
 
 ### Review timing
 
@@ -240,6 +263,7 @@ Operational requirements for explicit step-by-step execution:
 - When there are no surviving findings, Steps 8-12 must still be visible in the run history: Step 8 should state whether any redundant-change candidates were found, Step 9 should state that zero findings survived confidence/dedup, Step 11 should state that zero final comments were generated, and Step 12 should state that zero comments met the posting threshold.
 - The final conclusion `no inline comments to post` is allowed only after the workflow has explicitly completed Step 12.
 - Maintain a shared candidate issue list throughout Steps 2-8.
+- Maintain the candidate issue list as structured JSON at `$review_run_dir/findings.json`, managed with `scripts/findings.py`. Add each plausible candidate with `findings.py add` as it is promoted from the running notes (the command validates the severity/shape and the two-line body shape, and rejects duplicate candidates by `(path, line, severity)`); consolidate and score in Step 9 with `findings.py validate` and `findings.py dedup`; record posting and discard outcomes in Step 12 with `findings.py post` / `findings.py discard`; and derive the final counts with `findings.py list`. When an orchestrator such as `scan-review` supplies caller-owned notes or candidate paths, mirror the records there per the orchestrator's contract in addition to the run-local `findings.json`.
 - Maintain a separate running notes / open-questions list during Steps 1-8. Use it to capture confusions, hypotheses, edge cases, and test questions that may be resolved later. Only promote an item from this notes list into the candidate issue list once it survives later inspection and is concrete enough to defend publicly.
 - Across Steps 3-9, explicitly accumulate evidence from all three review levels: local code quality, system integration impact, and long-term maintainability. In each step note, record which of those levels the step materially exercised and why the others were less relevant for that step. Before closing Step 9, confirm that all three levels were covered somewhere in the review, or explicitly state why one was genuinely not applicable to this PR.
 - Treat concrete performance and maintainability issues as first-class review findings, not merely optional polish, when they are specific, actionable, and tied to changed lines.
@@ -286,7 +310,10 @@ Fetch PR metadata with `gh api repos/:owner/:repo/pulls/<PR_NUMBER>` and summari
 - Fetch the commit list with `gh api repos/:owner/:repo/pulls/<PR_NUMBER>/commits`. For Milvus-family repositories, apply the commit-hygiene rule: each PR must contain exactly one commit, and every commit must carry a `Signed-off-by:` trailer. For other repositories, check the repository's own `CONTRIBUTING.md`, DCO configuration, or commit-convention docs, and apply its stated commit conventions when they exist. Add a `Low` candidate when a stated convention is violated, unless the user explicitly scoped the review away from commit hygiene.
 - Fetch CI context with `gh api repos/:owner/:repo/commits/<HEAD_SHA>/check-runs` plus `.../status`. Record failing or pending checks as review context; when a red check maps to changed files, name it in the risk-priority triage. Do not treat green CI as evidence of correctness.
 - For draft PRs, proceed with the review normally: record the draft status in the Step 1 summary and in the final review message, and phrase findings as early feedback rather than merge-blocking when the draft clearly indicates ongoing work.
-- Run the generated-file heuristic on the changed-file list before deep review: intersect it with the repository's committed generated-output locations — pymilvus `pymilvus/grpc_gen/*_pb2*.py` and `*.pyi`; milvus `internal/mocks/` and `mock_*.go`; milvus `client/milvusclient/mock_milvus_server_test.go`; milvus-sdk-node `milvus/proto-json/*.ts`; generic patterns such as `*_pb2.py`, `*.pb.go`, `mock_*.go`, and `gen*/` or `generated*/` directories; plus any path the loaded repository skill, `AGENTS.md`, or `CLAUDE.md` marks as generated. Add a candidate finding for hand-edits to generated files unless the PR also changes the generator inputs or explicitly regenerates output; when a generic-pattern match is uncertain for the repository, phrase the candidate as a question rather than a bug. Verify through the repository's regeneration workflow instead.
+- Classify every changed file deterministically before deep review:
+  `python3 "$SKILL_DIR/scripts/select_files.py" --owner "$OWNER" --repo "$REPO" --pr "$PR_NUMBER" --out "$review_run_dir/selection.json"`
+  (or `--files <saved-files.json>` when the gh response is already in the workspace). The classifier tags each file with a category and reason — `source`/`test`/`rename`/`new`/`deleted`/`doc` (suggested disposition `checked_clean`), `generated`/`vendor`/`lock`/`binary` (suggested disposition `structural`), `patch_omitted` (suggested disposition `checked_clean` — GitHub omitted the text patch because the diff is too large or truncated; recover the exact content per the exhaustive-coverage contract before reviewing, and never treat the file as `structural`), and `excluded` (suggested disposition `skipped`, from `--exclude` patterns). Seed the ledger skeleton from `selection.json` and use the suggested dispositions as the initial values.
+- Run the generated-file heuristic on the classified list before deep review: intersect it with the repository's committed generated-output locations — pymilvus `pymilvus/grpc_gen/*_pb2*.py` and `*.pyi`; milvus `internal/mocks/` and `mock_*.go`; milvus `client/milvusclient/mock_milvus_server_test.go`; milvus-sdk-node `milvus/proto-json/*.ts`; plus any path the loaded repository skill, `AGENTS.md`, or `CLAUDE.md` marks as generated (the classifier covers the generic patterns; the repository skill may add more). Add a candidate finding for hand-edits to generated files unless the PR also changes the generator inputs or explicitly regenerates output; when a generic-pattern match is uncertain for the repository, phrase the candidate as a question rather than a bug. Verify through the repository's regeneration workflow instead.
 - Before writing the summary, complete the linked-resource context collection above and list the resources inspected. If the PR has no directly relevant linked resources, state that explicitly.
 - Incorporate linked-resource evidence into the motivation, intended flow, acceptance criteria, compatibility requirements, known limitations, and review-risk summary. Do not summarize intent from the PR body alone when linked context is available.
 - Explicitly compare the PR title/body and changed code against the linked closing issue or design specification. Record whether the implementation appears to cover the requested scope and whether any acceptance criterion is missing, ambiguous, or contradicted.
@@ -316,6 +343,14 @@ Read relevant `CLAUDE.md` files from the repo root and any changed-file director
 Prefer focused guidance documents over reading all markdown files in the repo, but use an objective minimum: read repo-root guidance docs plus any docs adjacent to touched code that plausibly govern the changed behavior, API, example, or subsystem. Use these documents as review constraints and intent/context sources, not posting constraints. Do not use this rule to skip nearby docs that are directly relevant to the changed path. Add any violations or ambiguities to the candidate issue list.
 
 Carry forward requirements learned from linked issues, PRs, design documents, specifications, and dependency changes as explicit review constraints in this step. When repository guidance and linked-resource requirements differ, record the conflict and determine which contract governs the changed behavior before continuing.
+
+Resolve the applicable review rules for every changed file deterministically before Step 3:
+
+```bash
+python3 "$SKILL_DIR/scripts/rules_check.py" --repo "$REPO" --path <changed-file-1> --path <changed-file-2> ...
+```
+
+The resolver matches path globs (`*`, `**`, `{a,b}`) against the built-in `references/rules/default.json`, overridden by `references/rules/<repo-name>.json` when present, and by `--rules <file>` when supplied. Enumerate the matched rules in the Step 3 evidence ledger alongside the loaded checklists. For files that `select_files.py` classified as `generated`/`vendor`/`lock`/`binary`, treat matched rules as advisory only: those files get structural review, not line-by-line rule enforcement.
 
 3. **Run multi-depth scans**
 Execute each sub-pass in order as an independent lens. A sub-pass is complete only when its own evidence line records the files/functions inspected from that lens and the findings added or explicitly ruled out. Do not collapse sub-passes into one general read-through, do not stop after the first promising candidate collapses, and do not treat later sub-passes as already covered by an earlier one.
@@ -510,6 +545,7 @@ Do not use this step only to prune correctness bugs. Re-open the full output of 
 
 Explicitly note how many candidate findings were kept, merged, downgraded, or discarded.
 - In that summary, be explicit about whether any architecture/design or maintainability concerns survived to the final set, even if no correctness bugs did.
+- Reconcile the candidate list mechanically at the end of this step: run `python3 "$SKILL_DIR/scripts/findings.py" validate --run-dir "$review_run_dir"` and `... dedup --run-dir "$review_run_dir"`, then derive the kept/merged/discarded counts from `... list --run-dir "$review_run_dir"` and report them verbatim.
 
 10. **Dedupe Against Existing Review Threads**
 When checking whether a finding is already covered on the PR, fetch review threads with GraphQL so you can see thread state.
@@ -580,6 +616,9 @@ For every candidate matched to a resolved, non-outdated thread, record `previous
     `Low ---- ... (This comment is non-blocking. If you consider this issue not important, you can close this comment directly.)`
 - Every `Low` comment must end with the non-blocking parenthetical appended to the second line, exactly as shown above; `Malicious`, `High`, and `Medium` comments do not get it.
 - Record the exact final body text of every intended comment in Step 11 notes so Step 12 can verify each posted comment against the same string rather than a paraphrase.
+- Before fixing a comment's `(path, line, side)`, run the positioning check to detect anchor drift when the finding's target snippet is available:
+  `python3 "$SKILL_DIR/scripts/anchor_check.py" --file <head-content-path> --patch <patch-path> --line <LINE> --side <RIGHT|LEFT> --snippet "<a few target lines>"`
+  Use `--side LEFT` for a comment anchored on a removed (old-side) line; the default `RIGHT` validates against the new-side lines. The script verifies the claimed line is attachable to the correct side of the PR diff and re-locates the snippet against the head file content when the reported position has drifted. Use `suggested_start`/`suggested_end` when `status` is `drifted`, use `nearest_attachable` when `diff_ok` is false and the claimed line is outside the diff, and treat `not_found` as a file-level finding under the fallback rule in Step 12. A `drifted` anchor must be corrected before the comment body is finalized.
 
 If a surviving finding cannot be anchored, explicitly handle it with the fallback rule in Step 12 instead of silently dropping it.
 
@@ -598,11 +637,13 @@ If a surviving finding cannot be anchored, explicitly handle it with the fallbac
   - if line 2 starts with `Malicious ----`, it must also end with `@yhmo` (or the `PR_REVIEW_MENTION_LOGIN` override), as required by the Malicious halt protocol
   - if the body was copied or adapted from earlier analysis text, rewrite it into the required two-line review format before sending the request
   - if either required line-shape check fails, rewrite the body before sending the request
-- Validate each anchor against the current PR diff (fetch PR metadata and files/patches first), then post via the Dedicated Inline Comment endpoint and verify the attachment fields, as described in Posting Technical Approach below.
+- Validate each anchor against the current PR diff (fetch PR metadata and files/patches first), re-check positioning with `anchor_check.py` where the finding's snippet is available (see Step 11), then post via the Dedicated Inline Comment endpoint and verify the attachment fields, as described in Posting Technical Approach below.
 - Even when zero findings survive to this step, still execute Step 11 explicitly and record that zero comments were generated, then execute Step 12 and record that no comments met the posting threshold.
 - Step 12 completion is mandatory before any final review response. Never stop after Step 9, Step 10, or Step 11 just because the surviving findings are already clear. The sole exception is a confirmed `Malicious` finding, which halts the review per the Malicious halt protocol.
 - If there is at least one surviving finding entering Step 11, the workflow must continue through Step 11 comment generation and Step 12 inline posting and post verification before the review is considered complete.
 - If a user message arrives mid-review, finish or resume the numbered workflow unless the user explicitly changes the task. Do not convert an in-progress review into a partial-results summary.
+
+After every comment is posted and attachment-verified, record each outcome in the structured finding record: `python3 "$SKILL_DIR/scripts/findings.py" post --run-dir "$review_run_dir" --id <id> --url <html_url>` for posted findings and `... discard --run-dir "$review_run_dir" --id <id> --reason <reason>` for discarded candidates. For a `Malicious` halt, post the confirmed `Malicious` finding(s) and record the remaining candidates as `discard` with reason `halted: Malicious` rather than leaving them `candidate`.
 
 At the end, summarize the result in counts: total candidate findings, discarded findings, and posted comments by severity. End the summary with these exact final two-line fields, with no content between or after them:
 
@@ -674,6 +715,7 @@ This is the GitHub API equivalent of clicking **"Add a single comment"** on a ch
 
 #### 1. Fetch metadata and validate the anchor first
 Before posting any comment:
+- Re-run the positioning check (`anchor_check.py`) per surviving finding when its target snippet is available; see Step 11 for the command and for handling `drifted`/`not_in_diff`/`not_found` results.
 - Fetch PR metadata:
   - `gh api repos/:owner/:repo/pulls/<PR_NUMBER>`
 - Fetch the PR files/patches:
@@ -731,6 +773,17 @@ Use the same two-line format for fallback non-inline comments. A fallback `Malic
 ## Bundled Scripts
 
 - `scripts/cleanup_workspace.py`: safely remove only a direct system-temporary-directory child whose name starts with `pr-review.`; reject arbitrary paths and symlinks.
+- `scripts/coverage_gate.py`: compare the run ledger against the authoritative PR changed-file set via `gh api` (rename-aware), reporting `MISSING`/`EXTRA` paths, missing/invalid `disposition` values, `NOT COVERED` files, and aggregate additions/deletions mismatches; non-zero exit means the Step 9 coverage gate is not closed. `skipped`/`failed` dispositions fail the gate unless `--allow-not-covered` is set.
+- `scripts/group_files.py`: partition the changed-file set into deterministic affinity review groups (shared directory, locale bundles, extension clusters, rename pairs, shared identifiers) bounded by `--max-tokens`/`--max-files`, for subagent fan-out with full partition coverage.
+- `scripts/anchor_check.py`: validate an inline-comment anchor against the PR diff and re-locate the finding's snippet against the head file content; reports `anchored`/`drifted`/`not_in_diff`/`not_found` with suggested lines and confidence.
+- `scripts/select_files.py`: classify every changed file deterministically into `source`/`test`/`rename`/`new`/`deleted`/`doc`/`generated`/`vendor`/`lock`/`binary`/`patch_omitted`/`excluded` with a reason and a suggested ledger disposition, replacing the ad-hoc generated-file heuristic with a reproducible decision record. Files whose patch GitHub omits (diff too large) are tagged `patch_omitted` with a `checked_clean` disposition, not `binary`, so the reviewer recovers the exact content instead of skipping line-by-line review.
+- `scripts/findings.py`: manage the structured candidate/final finding record `findings.json` (`init`/`add`/`list`/`validate`/`dedup`/`post`/`discard`), enforcing the two-line body shape and duplicate detection so Steps 8-12 and the final counts are machine-reconcilable.
+- `scripts/rules_check.py`: resolve which review rules apply to each changed file by path glob (`*`, `**`, `{a,b}`), using `references/rules/default.json` overridden by `references/rules/<repo-name>.json` and `--rules`; output groups rules per file for sub-agent and host review.
+
+## Bundled review rule sets
+
+- `references/rules/default.json`: built-in review rules matched by file-type globs.
+- `references/rules/<repo-name>.json`: optional repository-specific rule overrides (for example `milvus-sdk-java.json`), resolved by `rules_check.py --repo <owner/repo>`.
 
 ## Bundled review checklists
 
