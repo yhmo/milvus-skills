@@ -1,6 +1,6 @@
 ---
 name: milvus
-description: Analyze and modify the `milvus-io/milvus` server repository, whose preferred local checkout is typically `$HOME/work/git-go/milvus`. Use for Milvus architecture and API tracing, coordinator/node behavior, Go/C++/Rust implementation work, streaming/WAL changes, observability, error handling, configuration, protobuf or mock generation, build and test workflows, debugging, behavioral verification, and repository-consistent review or release preparation. Do not use for standalone Milvus SDK repositories such as PyMilvus or milvus-sdk-* when a dedicated SDK skill applies.
+description: Analyze and modify the `milvus-io/milvus` server repository, whose preferred local checkout is typically `$HOME/work/git-go/milvus`. Use for Milvus architecture and API tracing, coordinator/node behavior, Go/C++/Rust implementation work, streaming/WAL changes, observability, error handling, configuration, protobuf or mock generation, build and test workflows, debugging, behavioral verification, and repository-consistent review or release preparation. Also use for Milvus PR handling and CI failure diagnosis, including reading the `ci-v2/*` Jenkins build logs at jenkins-milvus-ci.milvus.io via the `JENKINS_USER`/`JENKINS_TOKEN` environment variables. Do not use for standalone Milvus SDK repositories such as PyMilvus or milvus-sdk-* when a dedicated SDK skill applies.
 ---
 
 # Milvus Server
@@ -82,6 +82,19 @@ dir missing `glog.conf` exits ~5s after start, missing embedEtcd.yaml, stale
 - Do not commit, push, publish, start external services, or run destructive integration workflows unless the user authorizes that action.
 - When committing, use `git commit -sm '<message>'` so the committer's email address is recorded; every commit in this repository must carry a Signed-off-by trailer.
 - When creating a pull request, ensure each PR contains exactly one commit.
+
+## PR CI failure diagnosis
+
+The `ci-v2/*` checks (e.g. `ci-v2/build-ut-cov`, `ci-v2/go-sdk`, `ci-v2/e2e-default`) run on the **Jenkins** instance at `jenkins-milvus-ci.milvus.io`, not on GitHub Actions. `gh` only reports the check status and a link to the Jenkins job; it cannot show the logs.
+
+- Resolve the failing job URL with `gh pr checks <PR> --repo milvus-io/milvus`; the `ci-v2/*` rows link to `https://jenkins-milvus-ci.milvus.io/job/MILVUS-CI-V2-PR-PIPELINES/job/<pipeline>/<build-num>/`.
+- Authenticate using the local environment variables `JENKINS_USER` and `JENKINS_TOKEN` (set in `~/.zshrc`, chmod 600; the token is a 34-char Jenkins API token, not the login password). Verify access first with `/whoAmI/api/json`; an HTTP 200 with `"authenticated":true` means the credentials work.
+- Read job metadata (result, duration, timestamp, description) with:
+  `curl -u "$JENKINS_USER:$JENKINS_TOKEN" "<job-url>/api/json?tree=number,result,duration,estimatedDuration,timestamp,description,building,url"`
+- Read the full console log with:
+  `curl -u "$JENKINS_USER:$JENKINS_TOKEN" "<job-url>/consoleText"`
+- For pipeline stages, query the step flow: `<job-url>/wfapi/describe` (and per-step log URLs from its `stages[].steps[]`), falling back to `consoleText` if unavailable.
+- Never echo the token into command history, commit it to a repo, or write it into workspace files.
 
 ## Verify and report
 
