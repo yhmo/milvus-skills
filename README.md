@@ -43,6 +43,7 @@ A collection of [opencode](https://opencode.ai) skills for working with Milvus-f
 | [pr-review](pr-review/SKILL.md) | Exhaustive GitHub PR review with complete changed-file accounting. |
 | [react-review](react-review/SKILL.md) | React to reviewers' unresolved inline threads on PRs. |
 | [scan-review](scan-review/SKILL.md) | Scan milvus-io/zilliztech orgs for recent external PRs and run isolated reviews. |
+| [pr-loop](pr-loop/SKILL.md) | Run one mode-gated maintenance pass for your own open PRs: review threads, required CI, fixes, re-review, and bridge-driven convergence. |
 | [scan-runner](scan-runner/SKILL.md) | Scan GitHub Actions jobs for queued/in-progress runners by platform label. |
 | [weekly-report-generator](weekly-report-generator/SKILL.md) | Generate a weekly engineering report (周报) in Markdown. |
 

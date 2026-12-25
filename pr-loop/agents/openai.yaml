@@ -1,0 +1,3 @@
+name: pr-loop
+description: One bounded repository pass for the user's own open pull requests with mode-gated side effects and bridge-driven renewal.
+instructions: Load SKILL.md and follow its mode, safety, deadline, and PRLOOP_STATUS protocol.
