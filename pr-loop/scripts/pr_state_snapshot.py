@@ -408,7 +408,7 @@ def _is_check_requirement(condition: str) -> tuple[bool, str, str]:
     if not re.match(r"^(check|status)-(success|pending|failure)$", key):
         return False, "", ""
     if operator == "~=":
-        return True, "pattern", value
+                return True, "pattern", f"re:{value}"
     return True, "exact", value
 
 
@@ -487,19 +487,86 @@ def _walk_conditions(condition: Any) -> list[Any]:
     return [str(condition)]
 
 
-def _requirement_names_from_conditions(conditions: Any) -> tuple[list[str], list[str]]:
+def _requirement_names_from_conditions(
+    conditions: Any,
+    observed_names: set[str] | None = None,
+) -> tuple[list[str], list[str]]:
+    """Infer required checks while preserving Mergify AND/OR semantics.
+
+    Top-level conditions are ANDed. For an OR group, select the alternative
+    whose requirements are already observable; otherwise keep only the first
+    alternative. This prevents aliases such as `go-sdk`,
+    `milvus-sdk-go`, and `ci-v2/go-sdk` from all becoming separate required
+    checks when any one of them satisfies Mergify's `or`.
+    """
+    observed = {str(name).casefold() for name in observed_names or []}
+
+    def collect(value: Any) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            is_requirement, kind, name = _is_check_requirement(value)
+            if not is_requirement:
+                return []
+            # Negated pending/failure guards are not success requirements.
+            negated, _, _, _ = _condition_parts(value)
+            if negated:
+                return []
+            return [name]
+        if isinstance(value, list):
+            names: list[str] = []
+            seen: set[str] = set()
+            for item in value:
+                for name in collect(item):
+                    folded = name.casefold()
+                    if folded not in seen:
+                        seen.add(folded)
+                        names.append(name)
+            return names
+        if isinstance(value, dict):
+            def grouped(item: Any) -> list[Any]:
+                return item if isinstance(item, list) else [item]
+
+            if "and" in value:
+                names = []
+                seen = set()
+                for child in grouped(value["and"]):
+                    for name in collect(child):
+                        folded = name.casefold()
+                        if folded not in seen:
+                            seen.add(folded)
+                            names.append(name)
+                return names
+            if "or" in value:
+                alternatives = [collect(child) for child in grouped(value["or"])]
+
+                def satisfied(names: list[str]) -> bool:
+                    exact_names = [name for name in names if not name.startswith("re:")]
+                    pattern_names = [name[3:] for name in names if name.startswith("re:")]
+                    exact_ok = not exact_names or any(name.casefold() in observed for name in exact_names)
+                    pattern_ok = not pattern_names or any(
+                        re.search(pattern, observed_name)
+                        for pattern in pattern_names
+                        for observed_name in observed
+                    )
+                    return exact_ok and pattern_ok
+
+                for alternative in alternatives:
+                    if alternative and satisfied(alternative):
+                        return alternative
+                return next((alternative for alternative in alternatives if alternative), [])
+            if "not" in value:
+                return []
+        return []
+
+    names = collect(conditions)
     exact: list[str] = []
     patterns: list[str] = []
-    for condition in _walk_conditions(conditions):
-        if not isinstance(condition, str):
-            continue
-        is_requirement, kind, value = _is_check_requirement(condition)
-        if not is_requirement:
-            continue
-        if kind == "exact":
-            exact.append(value)
+    for name in names:
+        if name.startswith("re:"):
+            patterns.append(name[3:])
         else:
-            patterns.append(value)
+            exact.append(name)
     return exact, patterns
 
 
@@ -574,7 +641,9 @@ def extract_mergify_requirements(text: str, context: dict[str, Any] | None = Non
         conditions = rule.get("conditions")
         if not _condition_applicable(conditions, context):
             continue
-        new_exact, new_patterns = _requirement_names_from_conditions(conditions)
+        new_exact, new_patterns = _requirement_names_from_conditions(
+            conditions, set(context.get("observed_names") or [])
+        )
         exact.extend(new_exact)
         patterns.extend(new_patterns)
 
@@ -587,7 +656,9 @@ def extract_mergify_requirements(text: str, context: dict[str, Any] | None = Non
         conditions = rule.get("conditions")
         if not _condition_applicable(conditions, context):
             continue
-        new_exact, new_patterns = _requirement_names_from_conditions(conditions)
+        new_exact, new_patterns = _requirement_names_from_conditions(
+            conditions, set(context.get("observed_names") or [])
+        )
         exact.extend(new_exact)
         patterns.extend(new_patterns)
 
@@ -680,6 +751,11 @@ def snapshot(
         "labels": labels,
         "files": files,
         "files_complete": files_complete,
+        "observed_names": [
+            node.get("name") or node.get("context")
+            for node in ((pr_info.get("statusCheckRollup") or {}).get("contexts") or {}).get("nodes") or []
+            if node.get("name") or node.get("context")
+        ],
     }
 
     required_spec = resolve_required_spec(

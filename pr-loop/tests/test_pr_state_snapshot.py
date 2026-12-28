@@ -266,6 +266,33 @@ pull_request_rules:
         })
         self.assertEqual(exact, ["Build Linux"])
 
+    def test_mergify_status_aliases_are_alternatives(self) -> None:
+        text = """
+shared: &GO_SDK
+  - status-success=go-sdk
+  - status-success=milvus-sdk-go
+  - status-success=ci-v2/go-sdk
+pull_request_rules:
+  - name: add ci
+    conditions:
+      - base=3.0
+      - or: *GO_SDK
+    actions:
+      label:
+        add: [ci-passed]
+"""
+        exact, _ = snapshot_module.extract_mergify_requirements(text, {
+            "base_branch": "3.0", "labels": [], "files": ["a.go"], "files_complete": True,
+            "observed_names": ["ci-v2/go-sdk"],
+        })
+        self.assertEqual(exact, ["ci-v2/go-sdk"])
+
+        exact, _ = snapshot_module.extract_mergify_requirements(text, {
+            "base_branch": "3.0", "labels": [], "files": ["a.go"], "files_complete": True,
+            "observed_names": [],
+        })
+        self.assertEqual(exact, ["go-sdk"])
+
     def test_write_json_atomic_creates_valid_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "snapshot.json"
