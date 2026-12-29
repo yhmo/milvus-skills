@@ -11,6 +11,7 @@ required=(
   "scripts/find_ci_failures.py"
   "scripts/resolve_thread.py"
   "scripts/report.py"
+  "scripts/rerun_failed_ci.py"
   "scripts/cleanup_workspace.py"
 )
 
@@ -39,7 +40,7 @@ if ! grep -q '^name: pr-loop$' "$skill_dir/SKILL.md"; then
   exit 1
 fi
 
-for script in scan_own_prs pr_state_snapshot find_ci_failures resolve_thread report cleanup_workspace loop_state prloop_mode; do
+for script in scan_own_prs pr_state_snapshot find_ci_failures resolve_thread report rerun_failed_ci cleanup_workspace loop_state prloop_mode; do
   if ! grep -F "scripts/$script" "$skill_dir/SKILL.md" >/dev/null; then
     echo "SKILL.md does not reference scripts/$script" >&2
     exit 1

@@ -211,6 +211,20 @@ For Milvus `ci-v2/*` status contexts, `find_ci_failures.py` recognizes Jenkins U
 run-local `ci-logs/` directory and extracts bounded failure snippets. It never writes Jenkins
 credentials into reports, logs, or GitHub comments.
 
+If a failed required check is a GitHub Actions run and diagnosis shows the failure is flaky,
+infrastructure-related, or otherwise unrelated to the PR diff, rerun the failed jobs:
+
+```bash
+python3 "$SKILL_DIR/scripts/rerun_failed_ci.py" \
+  --snapshot "$RUN_DIR/pr-$N-snapshot.json" \
+  --state "$PRLOOP_STATE_FILE"
+```
+
+The script only selects failed required GitHub Actions runs at the current head, records each
+`head_sha + run_id` attempt in loop state, and refuses to rerun the same run twice. For Jenkins
+status contexts, report that rerun is unsupported and keep the pass pending/waiting unless a
+maintainer supplies another supported entry point.
+
 Commit and push:
 
 ```bash
