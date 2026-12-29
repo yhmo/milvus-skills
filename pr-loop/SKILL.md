@@ -112,6 +112,10 @@ skipped unless mode/config explicitly permits them.
 
 If no PR is found, finalize the report and emit `PRLOOP_STATUS: converged`.
 
+Also emit `PRLOOP_NO_PRS: true` in the protocol block. For a scheduled or renewed pass, this tells
+the bridge that zero PRs is not terminal: it will recheck the repo at a low frequency until the
+configured window closes. A manual pass remains single-shot even when this marker is present.
+
 ## Phase 2 — snapshot
 
 Snapshot and repair exactly one PR per pass, selected by priority. Do not process a second PR even
@@ -293,6 +297,7 @@ PRLOOP_REPO: <owner/repo>
 PRLOOP_MODE: <dry-run|assisted|autonomous>
 PRLOOP_ROUND: <integer>
 PRLOOP_WINDOW_END: <iso8601 or omitted for a manual pass>
+PRLOOP_NO_PRS: <true|false>
 PRLOOP_STATUS: <pending|waiting-reviewer|converged|needs-human|error>
 ```
 
