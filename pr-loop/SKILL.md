@@ -29,13 +29,13 @@ Never upgrade the mode by inference.
 3. Fix code only in a newly created scratch worktree under the current pr-loop workdir. Never
    modify shared checkouts, especially `~/work/git-go/*`.
 4. Every pushed commit must have a `Signed-off-by:` trailer.
-5. Default Git strategy is append-only commit plus normal push. Force-push and squash-to-one-commit
-   are disabled unless repository configuration explicitly says `forcePush: true`, the PR author is
-   the authenticated user, and the head repository/branch is owned or explicitly writable by that
-   user.
-6. Do not resolve a human reviewer's thread automatically unless the requested fix was pushed, the
-   evidence is unambiguous, the mode is `autonomous`, and repository configuration explicitly allows
-   it. Never resolve a disputed thread.
+5. Keep every PR head branch at exactly one commit. Before pushing, squash all changes onto the
+   merge base with a single `git commit -s`. Force-push that rewritten author-owned head branch with
+   `--force-with-lease` and the expected old SHA. Never do this to a branch or PR you do not author.
+6. Automatically resolve a reviewer thread only after the requested fix is present on the pushed
+   single commit, the evidence is unambiguous, the thread is not disputed, the mode is
+   `assisted` or `autonomous`, and repository configuration permits it. Never resolve a disputed
+   thread. Leave threads that need reviewer judgment open.
 7. GitHub-facing comments must be English and must not contain secrets, tokens, private logs, or
    fabricated links.
 8. Make at most two pushes per PR in one pass: one thread-fix push and, only if a required check has
@@ -51,11 +51,11 @@ Never upgrade the mode by inference.
 
 ## Modes
 
-| Mode | Read snapshot/plan | Fix code and push | GitHub reply | Resolve thread | Force push | Online pr-review |
+| Mode | Read snapshot/plan | Fix code and push | GitHub reply | Resolve fixed thread | Force push | Online pr-review |
 |---|---|---|---|---|---|---|
 | `dry-run` | yes | no | no | no | no | no |
-| `assisted` | yes | yes, normal push | yes | only clearly bot-owned whitelisted threads | no | report only by default |
-| `autonomous` | yes | yes, still bounded | yes | clearly fixed human threads when repo config permits | only with explicit repo config | allowed by repo config |
+| `assisted` | yes | yes, one squashed commit + force-push | yes | yes, for clear fixed threads | yes | report only by default |
+| `autonomous` | yes | yes, one squashed commit + force-push | yes | yes, for clear fixed threads | yes | allowed by repo config |
 
 A pass always uses exactly one mode. Do not run all three modes.
 
@@ -114,11 +114,14 @@ If no PR is found, finalize the report and emit `PRLOOP_STATUS: converged`.
 
 ## Phase 2 — snapshot
 
-Snapshot up to `maxPrsPerPass` PRs, ordered by priority:
+Snapshot and repair exactly one PR per pass, selected by priority. Do not process a second PR even
+if the first looks small. The selected PR is:
 
 ```text
 required CI failed > unresolved actionable comments > required CI running > draft
 ```
+
+All other PRs are explicitly deferred to later rounds with reason `maxPrsPerPass`.
 
 Example:
 
@@ -178,8 +181,8 @@ Thread handling:
 
 | Situation | `dry-run` | `assisted` | `autonomous` |
 |---|---|---|---|
-| Clearly valid and fixable | record plan | fix + normal push + English reply | same; resolve only if unambiguous and explicitly allowed |
-| Already fixed by a later commit | record evidence | English reply | English reply; resolve if allowed and permitted |
+| Clearly valid and fixable | record plan | fix + squash to one commit + force-push + English reply + resolve | same |
+| Already fixed by a later commit | record evidence | English reply; resolve clear fixed threads | English reply; resolve |
 | Valid but disputed | record rebuttal evidence | do not mutate | English rebuttal; do not resolve; mark `waiting-reviewer` |
 | Bot suggestion on allowlist | record plan | may reply/resolve | may reply/resolve |
 | Maintainer decision required | mark | mark `waiting-reviewer` | mark `waiting-reviewer` |
@@ -211,17 +214,13 @@ credentials into reports, logs, or GitHub comments.
 Commit and push:
 
 ```bash
+git fetch origin "<base_branch>"
 git add -A
+git reset --soft "$(git merge-base HEAD origin/<base_branch>)"
 git commit -s -m "<concise subject>"
-git push origin HEAD:refs/heads/<head_branch>
-NEW_HEAD=$(git rev-parse HEAD)
-```
-
-If force-push is explicitly enabled, also verify `expected_old_sha` and use:
-
-```bash
 git push --force-with-lease=refs/heads/<head_branch>:<expected_old_sha> \
   origin HEAD:refs/heads/<head_branch>
+NEW_HEAD=$(git rev-parse HEAD)
 ```
 
 Use guarded mutations only:
@@ -232,13 +231,18 @@ python3 "$SKILL_DIR/scripts/resolve_thread.py" --help
 
 The `scripts/resolve_thread.py` script must verify viewer permission, PR state, expected head SHA,
 thread root body hash, and the trigger comment before posting or resolving. Resolution additionally
-requires an explicit `--allow-resolve` invocation; omit it unless the mode and repository
-configuration permit resolving that exact thread.
+requires an explicit `--allow-resolve` invocation. Pass it after a clear fix is present on the
+pushed single commit and repository configuration permits automatic resolution.
 
 ## Phase 5 — re-review
 
 For every PR that received a push, invoke the installed `pr-review` skill as an isolated read-only
 review pass.
+
+Because this pass processes only one PR, run at most one pr-review invocation. Never launch
+concurrent nested review subagents. Before invoking, print a progress line with the PR number and
+head SHA; after it returns, immediately persist the findings. If no progress/output is available,
+do not wait silently—record the review as incomplete and emit `PRLOOP_STATUS: error`.
 
 - `dry-run`: not applicable because there is no push.
 - `assisted`: produce report findings; do not post online by default.
