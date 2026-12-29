@@ -739,6 +739,11 @@ gh api repos/:owner/:repo/pulls/<PR_NUMBER>/comments \
 
 For inline comments, the body must still include the path and line on the first line even though GitHub also stores the anchor metadata separately.
 
+**Critical: `-f` vs `-F` and `@path` file reading.** `gh api` reads a field value from a file ONLY when the value is passed with the magic-field flag `-F`/`--field` and starts with `@` (e.g. `-F body=@/path/to/body.txt`). The raw-string flag `-f`/`--raw-field` does NOT support `@path`: it sends the literal string, so `-f body=@/tmp/opencode/f1_body.txt` posts a comment whose body is literally `@/tmp/opencode/f1_body.txt` (a broken "file reference" comment). Rules:
+- Post inline bodies with `-f body=$'...'` exactly as in the template above — this is the default and never needs a temp file.
+- If you do write a body to a temp file (e.g. a very long body), upload it with `-F body=@<path>` (uppercase `-F`). Never use `-f body=@<path>`.
+- Double-check before every POST that a `body` whose value starts with `@` uses `-F`, not `-f`.
+
 #### 3. Verify the comment actually attached
 After posting, verify the response contains the expected:
 - `path`
