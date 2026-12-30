@@ -176,15 +176,20 @@ def update(args: argparse.Namespace) -> dict[str, Any]:
     snapshots = []
     for raw in args.snapshot or []:
         snapshots.append(json.loads(Path(raw).read_text(encoding="utf-8")))
+    previous_fingerprints = state.get("lastSnapshotFingerprints")
     if snapshots:
-        state["lastSnapshotFingerprints"] = [snapshot_fingerprint(item) for item in snapshots]
+        new_fingerprints = [snapshot_fingerprint(item) for item in snapshots]
+        state["lastSnapshotFingerprints"] = new_fingerprints
         state["lastClassification"] = {str(s["number"]): classify_snapshot(s) for s in snapshots}
         state["latestHeadShaByPr"] = {str(s["number"]): s["head_sha"] for s in snapshots}
         actionable_prs = [str(s["number"]) for s in snapshots if classify_snapshot(s) not in {"clean", "draft"}]
         state["pendingPrs"] = actionable_prs
 
-    if args.fingerprint_changed is not None:
-        if args.fingerprint_changed:
+    fingerprint_changed = args.fingerprint_changed
+    if fingerprint_changed is None and snapshots and previous_fingerprints is not None:
+        fingerprint_changed = new_fingerprints != previous_fingerprints
+    if fingerprint_changed is not None:
+        if fingerprint_changed:
             state["noProgressRounds"] = 0
         else:
             state["noProgressRounds"] = int(state.get("noProgressRounds") or 0) + 1

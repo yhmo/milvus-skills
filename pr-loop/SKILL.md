@@ -165,8 +165,9 @@ python3 "$SKILL_DIR/scripts/loop_state.py" show --state "$PRLOOP_STATE_FILE"
 ```
 
 Classify each PR as `clean`, `comments`, `ci`, `ci-running`, `both`, `draft`, or
-`waiting-reviewer`. Compare the fingerprint returned by `loop_state.py` with the previous one. A new
-head SHA without a reduction in blocking items is **not** progress.
+`waiting-reviewer`. `loop_state.py update` compares the new snapshot fingerprints with the previous
+ones and increments `noProgressRounds` automatically. A new head SHA without a reduction in blocking
+items is **not** progress.
 
 Do not spend the pass on `waiting-reviewer`; leave it for a low-frequency bridge renewal.
 
@@ -215,19 +216,36 @@ For Milvus `ci-v2/*` status contexts, `find_ci_failures.py` recognizes Jenkins U
 run-local `ci-logs/` directory and extracts bounded failure snippets. It never writes Jenkins
 credentials into reports, logs, or GitHub comments.
 
-If a failed required check is a GitHub Actions run and diagnosis shows the failure is flaky,
-infrastructure-related, or otherwise unrelated to the PR diff, rerun the failed jobs:
+If a failed required check is diagnosed as flaky, infrastructure-related, or otherwise unrelated to
+the PR diff, rerun that exact check. If the diagnosis shows the PR caused the failure, fix the PR and
+do not rerun CI.
+
+For a GitHub Actions run:
 
 ```bash
 python3 "$SKILL_DIR/scripts/rerun_failed_ci.py" \
+  --provider github-actions \
+  --check-name "<exact-required-check>" \
+  --cause infra \
   --snapshot "$RUN_DIR/pr-$N-snapshot.json" \
   --state "$PRLOOP_STATE_FILE"
 ```
 
-The script only selects failed required GitHub Actions runs at the current head, records each
-`head_sha + run_id` attempt in loop state, and refuses to rerun the same run twice. For Jenkins
-status contexts, report that rerun is unsupported and keep the pass pending/waiting unless a
-maintainer supplies another supported entry point.
+For a Milvus Jenkins status context:
+
+```bash
+python3 "$SKILL_DIR/scripts/rerun_failed_ci.py" \
+  --provider jenkins \
+  --check-name "<exact-required-check>" \
+  --cause infra \
+  --snapshot "$RUN_DIR/pr-$N-snapshot.json" \
+  --state "$PRLOOP_STATE_FILE"
+```
+
+`--cause infra` must be based on the fetched failure logs, not guessed. It records the diagnosis in
+loop state. The script selects only the named failed required check at the current head, records each
+attempt, and refuses to rerun the same GitHub Actions run or Jenkins build for the same head. For a
+PR-caused failure, never invoke this script; repair the PR under the bounded-commit rules instead.
 
 Commit and push:
 
@@ -288,6 +306,18 @@ State these explicitly:
 3. old/new head SHA and push count;
 4. required-check source and unknown flag;
 5. pr-review blocking finding trend.
+
+Persist the pass snapshot and final protocol before emitting the Feishu reply:
+
+```bash
+python3 "$SKILL_DIR/scripts/loop_state.py" update \
+  --state "$PRLOOP_STATE_FILE" \
+  --snapshot "$RUN_DIR/pr-$N-snapshot.json" \
+  --report "$RUN_DIR/final-protocol.txt"
+```
+
+`final-protocol.txt` must contain the exact protocol block below (and may also contain the concise
+report). This is how the state file tracks round, status, and no-progress rounds.
 
 The final message must contain the exact protocol block:
 

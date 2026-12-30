@@ -59,6 +59,37 @@ PRLOOP_STATUS: pending
             self.assertEqual(state["latestHeadShaByPr"], {"1": "a"})
             self.assertEqual(len(state["lastSnapshotFingerprints"]), 1)
 
+    def test_update_tracks_no_progress_automatically(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            loop_state.init(type("A", (), {
+                "state": str(path), "run_id": "r1", "repo": "o/r", "mode": "dry-run",
+                "window_start": "s", "window_end": "e", "timezone": "UTC",
+            })())
+
+            def snapshot_args(head_sha: str, failed: int):
+                snapshot = {
+                    "repo": "o/r", "number": 1, "head_sha": head_sha, "pr_author": "me",
+                    "threads": [], "ci": {
+                        "required_source": "mergify", "required_names": ["ci"],
+                        "required_passed": 0, "required_failed": failed,
+                    },
+                }
+                snap_path = Path(directory) / f"{head_sha[:4]}.json"
+                snap_path.write_text(json.dumps(snapshot))
+                return type("A", (), {
+                    "state": str(path), "report": None, "text": "PRLOOP_STATUS: pending",
+                    "status": None, "snapshot": [str(snap_path)],
+                    "fingerprint_changed": None, "error": False,
+                })()
+
+            loop_state.update(snapshot_args("a", 1))
+            self.assertEqual(loop_state.load(path)["noProgressRounds"], 0)
+            loop_state.update(snapshot_args("a", 1))
+            self.assertEqual(loop_state.load(path)["noProgressRounds"], 1)
+            loop_state.update(snapshot_args("b", 1))
+            self.assertEqual(loop_state.load(path)["noProgressRounds"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()
