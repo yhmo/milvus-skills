@@ -18,6 +18,26 @@ RUN_ID_RE = re.compile(r"/actions/runs/(\d+)(?:/job/(\d+))?(?:/|$|\?)")
 JENKINS_HOST = "jenkins-milvus-ci.milvus.io"
 FAILED_CONCLUSIONS = {"failure", "timed_out", "startup_failure", "stale"}
 FAILED_STATUS_STATES = {"failure", "error"}
+JENKINS_RERUN_SLASH_COMMANDS = {
+    "ci-v2/build": "/ci-rerun-build",
+    "ci-v2/build-all": "/ci-rerun-build-all",
+    "ci-v2/buildenv": "/ci-rerun-buildenv",
+    "ci-v2/build-ut-cov": "/ci-rerun-build-ut-cov",
+    "ci-v2/build-ut-cov-tcus": "/ci-rerun-build-ut-cov-tcus",
+    "ci-v2/code-check": "/ci-rerun-code-check",
+    "ci-v2/code-check-macos": "/ci-rerun-code-check-macos",
+    "ci-v2/e2e-amd": "/ci-rerun-e2e-amd",
+    "ci-v2/e2e-default": "/ci-rerun-e2e-default",
+    "ci-v2/e2e-dist-wp": "/ci-rerun-e2e-dist-wp",
+    "ci-v2/e2e-pulsar-wp": "/ci-rerun-e2e-pulsar-wp",
+    "ci-v2/go-sdk": "/ci-rerun-gosdk",
+    "ci-v2/gosdk-dist-wp": "/ci-rerun-gosdk-dist-wp",
+    "ci-v2/gosdk-std": "/ci-rerun-gosdk-std",
+    "ci-v2/ut": "/ci-rerun-ut",
+    "ci-v2/ut-cpp": "/ci-rerun-ut-cpp",
+    "ci-v2/ut-go": "/ci-rerun-ut-go",
+    "ci-v2/ut-integration": "/ci-rerun-ut-integration",
+}
 
 
 def load_json(path: Path) -> dict[str, Any]:
@@ -151,6 +171,60 @@ def split_jenkins_build_url(build_url: str) -> tuple[str, int] | None:
     return parent, int(parts[-1])
 
 
+def pr_number(snapshot: dict[str, Any]) -> int | None:
+    value = snapshot.get("number")
+    if isinstance(value, int) and value > 0:
+        return value
+    match = re.search(r"/pull/(\d+)(?:/|$)", str(snapshot.get("pr_url") or ""))
+    return int(match.group(1)) if match else None
+
+
+def advertised_jenkins_rerun_commands(repo: str, number: int) -> set[str]:
+    endpoint = f"repos/{repo}/issues/{number}/comments?per_page=100"
+    ok, text = gh_api(endpoint)
+    if not ok:
+        raise SystemExit(f"error: cannot read PR CI rerun notices: {text}")
+    try:
+        comments = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"error: invalid PR comments JSON: {error}")
+    commands: set[str] = set()
+    for comment in reversed(comments or []):
+        body = str(comment.get("body") or "")
+        if "[ci-v2-notice]" not in body:
+            continue
+        commands.update(re.findall(r"(?m)^\s*(?:[-*]\s*)?(/ci-rerun-[A-Za-z0-9_-]+)\b", body))
+        break
+    return commands
+
+
+def jenkins_rerun_slash_command(check: dict[str, Any], advertised: set[str]) -> tuple[str | None, str | None]:
+    name = str(check.get("name") or "").casefold()
+    command = JENKINS_RERUN_SLASH_COMMANDS.get(name)
+    if not command:
+        return None, f"no known slash command for required check {check.get('name')}"
+    if advertised and command not in advertised:
+        return None, f"slash command {command} is not advertised by this PR's [ci-v2-notice]"
+    return command, None
+
+
+def post_jenkins_rerun_comment(repo: str, number: int, command: str) -> tuple[bool, str | None, str | None]:
+    ok, text, transport_error = gh_post_json(
+        f"repos/{repo}/issues/{number}/comments",
+        {"body": command},
+    )
+    if not ok:
+        return False, None, transport_error
+    try:
+        reply = json.loads(text)
+    except json.JSONDecodeError as error:
+        return False, None, f"invalid comment response JSON: {error}"
+    html_url = reply.get("html_url")
+    if not isinstance(html_url, str) or not html_url:
+        return False, None, "GitHub did not return a comment URL"
+    return True, html_url, None
+
+
 def mask_token(text: str) -> str:
     token = os.environ.get("JENKINS_TOKEN")
     return re.sub(re.escape(token), "***", text or "") if token else text or ""
@@ -252,6 +326,17 @@ def gh_api(endpoint: str, method: str = "GET") -> tuple[bool, str]:
         return False, error.stderr or f"GitHub API {method} {endpoint} failed"
 
 
+def gh_post_json(endpoint: str, fields: dict[str, str]) -> tuple[bool, str, str | None]:
+    command = ["gh", "api", endpoint, "-X", "POST"]
+    for key, value in fields.items():
+        command.extend(["-f", f"{key}={value}"])
+    try:
+        completed = subprocess.run(command, check=True, text=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        return False, error.stderr or f"GitHub POST {endpoint} failed", None
+    return True, completed.stdout, None
+
+
 def selected_checks(checks: list[dict[str, Any]], check_name: str | None) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     wanted = str(check_name or "").casefold()
     if not wanted:
@@ -269,6 +354,12 @@ def main() -> None:
     parser.add_argument("--provider", choices=("github-actions", "jenkins"), default="github-actions")
     parser.add_argument("--check-name", help="rerun only this required check")
     parser.add_argument("--cause", choices=("infra",), required=True)
+    parser.add_argument(
+        "--method",
+        choices=("pr-comment", "jenkins-api"),
+        default="pr-comment",
+        help="Jenkins rerun transport: PR slash command (default) or Jenkins rebuild API",
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--force", action="store_true", help="retry even if this run was already rerun")
     args = parser.parse_args()
@@ -294,6 +385,13 @@ def main() -> None:
         print(json.dumps({"requested_count": 0, "skipped_count": 0, "results": [], "message": "no matching failed required check"}))
         return
 
+    number = pr_number(snapshot)
+    advertised: set[str] = set()
+    if args.provider == "jenkins" and args.method == "pr-comment" and not args.dry_run:
+        if number is None:
+            raise SystemExit("error: snapshot must contain PR number for Jenkins PR-comment rerun")
+        advertised = advertised_jenkins_rerun_commands(repo, number)
+
     attempts: list[dict[str, Any]] = []
     if args.state and args.state.exists():
         attempts = load_json(args.state).get("ciRerunAttempts") or []
@@ -313,12 +411,24 @@ def main() -> None:
                 continue
             ok = True
             error = None
+            comment_url = None
+            slash_command = None
             if not args.dry_run:
-                ok, error = trigger_jenkins_rebuild(check)
+                if args.method == "pr-comment":
+                    slash_command, command_error = jenkins_rerun_slash_command(check, advertised)
+                    if command_error:
+                        ok, error = False, command_error
+                    else:
+                        ok, comment_url, error = post_jenkins_rerun_comment(repo, number, slash_command)
+                else:
+                    ok, error = trigger_jenkins_rebuild(check)
             split = split_jenkins_build_url(check["build_url"])
             requested.append({
                 **check,
                 "build_number": split[1] if split else None,
+                "method": args.method,
+                "slash_command": slash_command,
+                "comment_url": comment_url,
                 "requested": ok and not args.dry_run,
                 "dry_run": args.dry_run,
                 "already_rerun": already,
@@ -366,6 +476,9 @@ def main() -> None:
             if args.provider == "jenkins":
                 record["build_url"] = item.get("build_url")
                 record["build_number"] = item.get("build_number")
+                record["method"] = item.get("method")
+                record["slash_command"] = item.get("slash_command")
+                record["comment_url"] = item.get("comment_url")
             else:
                 record["run_id"] = item.get("run_id")
             all_attempts.append(record)

@@ -29,6 +29,7 @@ def jenkins_snapshot():
     return {
         "version": 3,
         "repo": "owner/repo",
+        "number": 123,
         "head_sha": "c" * 40,
         "ci": {
             "required_names": ["ci-v2/go-sdk"],
@@ -100,6 +101,16 @@ class RerunFailedCiTests(unittest.TestCase):
         self.assertEqual(split[1], 123)
         self.assertTrue(split[0].endswith("/job/a/job/b/"))
 
+    def test_jenkins_rerun_slash_command_mapping(self):
+        check = {"name": "ci-v2/go-sdk"}
+        command, error = rerun.jenkins_rerun_slash_command(check, {"/ci-rerun-gosdk"})
+        self.assertEqual(command, "/ci-rerun-gosdk")
+        self.assertIsNone(error)
+
+        command, error = rerun.jenkins_rerun_slash_command(check, {"/ci-rerun-build"})
+        self.assertIsNone(command)
+        self.assertIn("not advertised", error)
+
     def test_jenkins_dry_run_and_state_recording(self):
         with tempfile.TemporaryDirectory() as directory:
             snapshot_path = Path(directory) / "snapshot.json"
@@ -113,7 +124,10 @@ class RerunFailedCiTests(unittest.TestCase):
                 rerun.main()
             self.assertFalse(state_path.exists())
 
-            with mock.patch.object(rerun, "trigger_jenkins_rebuild", return_value=(True, None)), mock.patch(
+            notices = [ {"body": "[ci-v2-notice]\n- /ci-rerun-gosdk"} ]
+            with mock.patch.object(rerun, "gh_api", return_value=(True, json.dumps(notices))), mock.patch.object(
+                rerun, "gh_post_json", return_value=(True, json.dumps({"html_url": "comment-url"}), None)
+            ), mock.patch(
                 "sys.argv", [
                     "rerun_failed_ci.py", "--snapshot", str(snapshot_path),
                     "--provider", "jenkins", "--check-name", "ci-v2/go-sdk",
@@ -124,10 +138,14 @@ class RerunFailedCiTests(unittest.TestCase):
             state = json.loads(state_path.read_text())
             self.assertEqual(state["ciRerunAttempts"][0]["provider"], "jenkins")
             self.assertEqual(state["ciRerunAttempts"][0]["build_number"], 27821)
+            self.assertEqual(state["ciRerunAttempts"][0]["method"], "pr-comment")
+            self.assertEqual(state["ciRerunAttempts"][0]["slash_command"], "/ci-rerun-gosdk")
+            self.assertEqual(state["ciRerunAttempts"][0]["comment_url"], "comment-url")
             self.assertEqual(state["ciRerunAttempts"][0]["cause"], "infra")
 
             # The same Jenkins build must not be rebuilt again for this head.
-            with mock.patch.object(rerun, "trigger_jenkins_rebuild") as trigger, mock.patch(
+            with mock.patch.object(rerun, "gh_api", return_value=(True, json.dumps(notices))), mock.patch.object(
+                rerun, "gh_post_json") as post, mock.patch(
                 "sys.argv", [
                     "rerun_failed_ci.py", "--snapshot", str(snapshot_path),
                     "--provider", "jenkins", "--check-name", "ci-v2/go-sdk",
@@ -135,7 +153,7 @@ class RerunFailedCiTests(unittest.TestCase):
                 ]
             ):
                 rerun.main()
-            trigger.assert_not_called()
+            post.assert_not_called()
 
 
 if __name__ == "__main__":

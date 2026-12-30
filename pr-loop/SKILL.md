@@ -251,14 +251,21 @@ python3 "$SKILL_DIR/scripts/rerun_failed_ci.py" \
   --provider jenkins \
   --check-name "<exact-required-check>" \
   --cause infra \
+  --method pr-comment \
   --snapshot "$RUN_DIR/pr-$N-snapshot.json" \
   --state "$PRLOOP_STATE_FILE"
 ```
 
 `--cause infra` must be based on the fetched failure logs, not guessed. It records the diagnosis in
 loop state. The script selects only the named failed required check at the current head, records each
-attempt, and refuses to rerun the same GitHub Actions run or Jenkins build for the same head. For a
-PR-caused failure, never invoke this script; repair the PR under the bounded-commit rules instead.
+attempt, and refuses to rerun the same GitHub Actions run or Jenkins build for the same head.
+
+For Milvus Jenkins checks, the default transport is the PR's advertised slash command. The script
+reads the latest `[ci-v2-notice]` PR comment, maps the exact required check to an advertised
+`/ci-rerun-*` command, and posts only that command (for example, `ci-v2/go-sdk` becomes
+`/ci-rerun-gosdk`). Use `--method jenkins-api` only when PR slash commands are unavailable and the
+bridge supplies Jenkins credentials. For a PR-caused failure, never invoke this script; repair the
+PR under the bounded-commit rules instead.
 
 Commit and push:
 
