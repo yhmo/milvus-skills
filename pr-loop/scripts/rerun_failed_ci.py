@@ -180,7 +180,7 @@ def pr_number(snapshot: dict[str, Any]) -> int | None:
 
 
 def advertised_jenkins_rerun_commands(repo: str, number: int) -> set[str]:
-    endpoint = f"repos/{repo}/issues/{number}/comments?per_page=100"
+    endpoint = f"repos/{repo}/issues/{number}/comments?sort=created&direction=desc&per_page=100"
     ok, text = gh_api(endpoint)
     if not ok:
         raise SystemExit(f"error: cannot read PR CI rerun notices: {text}")
@@ -189,7 +189,7 @@ def advertised_jenkins_rerun_commands(repo: str, number: int) -> set[str]:
     except json.JSONDecodeError as error:
         raise SystemExit(f"error: invalid PR comments JSON: {error}")
     commands: set[str] = set()
-    for comment in reversed(comments or []):
+    for comment in comments or []:
         body = str(comment.get("body") or "")
         if "[ci-v2-notice]" not in body:
             continue
