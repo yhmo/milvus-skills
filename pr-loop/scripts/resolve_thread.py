@@ -102,6 +102,12 @@ def nonempty(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def validate_english_comment(body: str) -> None:
+    """Reject non-ASCII GitHub replies; PR-facing comments are English-only."""
+    if not body.isascii():
+        raise SystemExit("error: GitHub-facing replies must be English ASCII text")
+
+
 def load_object(path: Path) -> dict[str, Any]:
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
@@ -301,6 +307,8 @@ def main() -> None:
             (comment for comment in viewer_comments if normalize_body(comment.get("body")) == normalize_body(reply_text)),
             None,
         )
+
+    validate_english_comment(reply_text)
 
     should_resolve = decision_kind == "fixed" and can_resolve and args.allow_resolve
     if not can_reply and not should_resolve:

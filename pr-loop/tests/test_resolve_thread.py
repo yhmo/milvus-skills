@@ -192,6 +192,14 @@ class ResolveThreadTests(unittest.TestCase):
         self.assertFalse(result["resolved"])
         self.assertTrue(result["reply_only"])
 
+    def test_rebuttal_rejects_non_english_comment(self) -> None:
+        decision = make_decision(reply_body="已在 90be828 修复。")
+        posted: list[str] = []
+        with self.assertRaises(SystemExit) as context:
+            self.run_resolver(make_snapshot(), decision, live_payload(), posted)
+        self.assertIn("English ASCII", str(context.exception))
+        self.assertEqual(posted, [])
+
     def test_rebuttal_is_idempotent_for_exact_body(self) -> None:
         posted: list[str] = []
         body = make_decision()["reply_body"]

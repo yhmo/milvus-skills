@@ -36,8 +36,9 @@ Never upgrade the mode by inference.
    single commit, the evidence is unambiguous, the thread is not disputed, the mode is
    `assisted` or `autonomous`, and repository configuration permits it. Never resolve a disputed
    thread. Leave threads that need reviewer judgment open.
-7. GitHub-facing comments must be English and must not contain secrets, tokens, private logs, or
-   fabricated links.
+7. GitHub-facing comments, replies, and review text must be English ASCII. Never post Chinese or
+   other non-ASCII text to GitHub. They must not contain secrets, tokens, private logs, or fabricated
+   links. Post review-thread replies only through `scripts/resolve_thread.py`.
 8. Make at most two pushes per PR in one pass: one thread-fix push and, only if a required check has
    already failed on the current head, one CI-fix push.
 9. If the bridge supplies `PRLOOP_DEADLINE`, do not start new code fixes, pushes, comments,
@@ -70,7 +71,14 @@ PRLOOP_MODE
 PRLOOP_ROUND
 PRLOOP_DEADLINE
 PRLOOP_STATE_FILE
+PRLOOP_RUN_DIR
+PRLOOP_COMMENT_LANGUAGE
 ```
+
+The bridge normally injects these as task metadata keys named `runId`, `repo`, `mode`, `round`,
+`deadline`, `stateFile`, and `runDir`; set the matching `PRLOOP_*` shell variables before running
+the phases. `runDir` is authoritative and must be per repo/per run. `githubCommentLanguage` must be
+`en-US`; if it is absent or different, stop with `PRLOOP_STATUS: error`.
 
 `PRLOOP_DEADLINE` is optional. For scheduled or renewed passes it is an ISO-8601 instant using the
 configured timezone. Before every remote mutation, compare the current UTC time with it and stop at
@@ -83,6 +91,11 @@ apply the recurring window and rely on the runner timeout plus per-pass limits.
 gh auth status
 ME=$(gh api user --jq .login)
 test -n "$ME"
+RUN_DIR="<value of runDir from bridge metadata>"
+COMMENT_LANGUAGE="<value of githubCommentLanguage from bridge metadata>"
+test -n "$RUN_DIR"
+test "$COMMENT_LANGUAGE" = "en-US"
+mkdir -p "$RUN_DIR"
 python3 "$SKILL_DIR/scripts/loop_state.py" show --state "$PRLOOP_STATE_FILE"
 ```
 
@@ -174,10 +187,10 @@ Do not spend the pass on `waiting-reviewer`; leave it for a low-frequency bridge
 ## Phase 4 — bounded repair
 
 Read PR-head code with `gh api` at the exact head SHA. For changes, clone only the PR head repository
-into:
+into a scratch worktree below the injected per-repo run directory:
 
 ```bash
-WORK="$PWD/<runId>-<owner>-<repo>-pr<N>"
+WORK="$RUN_DIR/work/pr<N>"
 ```
 
 Never reuse a shared checkout. Fetch the exact head branch/SHA before editing.
@@ -269,6 +282,8 @@ The `scripts/resolve_thread.py` script must verify viewer permission, PR state, 
 thread root body hash, and the trigger comment before posting or resolving. Resolution additionally
 requires an explicit `--allow-resolve` invocation. Pass it after a clear fix is present on the
 pushed single commit and repository configuration permits automatic resolution.
+Never post a review-thread reply with `gh api` directly; `resolve_thread.py` is the only guarded
+reply path and rejects non-ASCII/non-English replies.
 
 ## Phase 5 — re-review
 
